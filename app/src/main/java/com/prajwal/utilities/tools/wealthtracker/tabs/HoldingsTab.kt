@@ -37,6 +37,7 @@ import java.util.Date
 import java.util.Locale
 
 import com.prajwal.utilities.tools.wealthtracker.data.network.AssetPrices
+import com.prajwal.utilities.tools.wealthtracker.data.network.BangaloreMetalPrices
 
 internal val ASSET_CLASS_FILTERS = listOf(
     "All", "Equity", "Arbitrage", "Debt", "Gold", "Silver", "REITs", "Retirement"
@@ -81,6 +82,7 @@ fun HoldingsTab(
     sortOption: SortOption,
     sortAscending: Boolean,
     nifty50Prices: AssetPrices? = null,
+    bangaloreMetalPrices: BangaloreMetalPrices? = null,
     onSortOptionChanged: (SortOption) -> Unit,
     onSearchQueryChanged: (String, Boolean) -> Unit,
     onAddHolding: (HoldingEntity) -> Unit,
@@ -258,6 +260,7 @@ fun HoldingsTab(
             }
 
             Nifty50Card(prices = nifty50Prices, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            BangaloreMetalsCard(prices = bangaloreMetalPrices, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
             // Filters
             var selectedAssetClass by remember { mutableStateOf("All") }

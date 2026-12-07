@@ -18,6 +18,7 @@ class UsageTrackerApp : Application() {
         super.onCreate()
         
         Log.d(TAG, "Application started, scheduling background worker")
+        com.prajwal.utilities.tools.wealthtracker.BiometricSessionManager.ensureRegistered(this)
         scheduleUsageWorker()
         scheduleDailyPortfolioSync()
     }

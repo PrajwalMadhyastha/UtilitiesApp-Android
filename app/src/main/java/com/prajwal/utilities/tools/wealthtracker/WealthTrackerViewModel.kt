@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 import com.prajwal.utilities.tools.wealthtracker.data.network.AssetPrices
+import com.prajwal.utilities.tools.wealthtracker.data.network.BangaloreMetalPrices
 
 class WealthTrackerViewModel(
     private val repository: WealthRepository,
@@ -49,6 +50,9 @@ class WealthTrackerViewModel(
     private val _nifty50Prices = MutableStateFlow<AssetPrices?>(null)
     val nifty50Prices: StateFlow<AssetPrices?> = _nifty50Prices.asStateFlow()
 
+    private val _bangaloreMetalPrices = MutableStateFlow<BangaloreMetalPrices?>(null)
+    val bangaloreMetalPrices: StateFlow<BangaloreMetalPrices?> = _bangaloreMetalPrices.asStateFlow()
+
     private val _totalDividendsEarned = MutableStateFlow(0.0)
     val totalDividendsEarned: StateFlow<Double> = _totalDividendsEarned.asStateFlow()
 
@@ -57,6 +61,15 @@ class WealthTrackerViewModel(
             val result = marketDataRepository.fetchStockPrice("^NSEI", null)
             if (result is com.prajwal.utilities.tools.wealthtracker.data.network.PriceFetchResult.Success) {
                 _nifty50Prices.value = result.prices
+            }
+        }
+    }
+
+    private fun fetchBangaloreMetals() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val prices = marketDataRepository.fetchBangaloreMetalPrices()
+            if (prices.hasAnyPrice) {
+                _bangaloreMetalPrices.value = prices
             }
         }
     }
@@ -82,6 +95,7 @@ class WealthTrackerViewModel(
     init {
         com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.init(prefs.context)
         fetchNifty50()
+        fetchBangaloreMetals()
         seedMissingTransactionsForLegacyHoldings()
         viewModelScope.launch {
             @OptIn(FlowPreview::class)
@@ -171,11 +185,10 @@ class WealthTrackerViewModel(
     val isBiometricEnabled: StateFlow<Boolean> = prefs.isBiometricEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
-    private val _isAuthenticated = MutableStateFlow(false)
-    val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
+    val isAuthenticated: StateFlow<Boolean> = BiometricSessionManager.isAuthenticated
 
     fun setAuthenticated(auth: Boolean) {
-        _isAuthenticated.value = auth
+        BiometricSessionManager.setAuthenticated(auth)
     }
 
     val holdingsSortOption: StateFlow<SortOption> = prefs.holdingsSortOption
@@ -208,7 +221,11 @@ class WealthTrackerViewModel(
 
     fun toggleBiometric() {
         viewModelScope.launch {
-            prefs.updateBiometricEnabled(!isBiometricEnabled.value)
+            val enabling = !prefs.isBiometricEnabled.first()
+            if (enabling) {
+                BiometricSessionManager.setAuthenticated(true)
+            }
+            prefs.updateBiometricEnabled(enabling)
         }
     }
 
@@ -610,6 +627,7 @@ class WealthTrackerViewModel(
             com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log("I", startMsg)
             try {
                 fetchNifty50()
+                fetchBangaloreMetals()
                 val currentHoldings = repository.getAllHoldings().first()
                 val totalHoldings = currentHoldings.size
                 var anyExpenseRatioFetchFailed = false
