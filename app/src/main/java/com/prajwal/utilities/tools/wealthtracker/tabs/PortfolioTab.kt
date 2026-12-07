@@ -14,9 +14,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Diamond
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -45,6 +47,8 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshContainer
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import com.prajwal.utilities.tools.wealthtracker.data.network.AssetPrices
+import com.prajwal.utilities.tools.wealthtracker.data.network.BangaloreMetalPrices
+import java.text.NumberFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,6 +60,7 @@ fun PortfolioTab(
     includeRetirement: Boolean,
     lastAutoSyncTimestamp: Long = 0L,
     nifty50Prices: AssetPrices? = null,
+    bangaloreMetalPrices: BangaloreMetalPrices? = null,
     totalDividendsEarned: Double = 0.0,
     onToggleIncludeRetirement: () -> Unit,
     onSyncNow: () -> Unit,
@@ -293,6 +298,11 @@ fun PortfolioTab(
         // ── NIFTY 50 Market Index card ─────────────
         item {
             Nifty50Card(prices = nifty50Prices)
+        }
+
+        // ── Bangalore Gold & Silver rates card ────
+        item {
+            BangaloreMetalsCard(prices = bangaloreMetalPrices)
         }
 
         // ── Month-over-Month (MoM) / Snapshot Growth Delta ─────────────
@@ -927,9 +937,11 @@ fun Nifty50Card(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            "📈",
-                            style = MaterialTheme.typography.titleMedium
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ShowChart,
+                            contentDescription = "NIFTY 50",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
@@ -975,6 +987,150 @@ fun Nifty50Card(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun BangaloreMetalsCard(
+    prices: BangaloreMetalPrices?,
+    modifier: Modifier = Modifier
+) {
+    val inrFormat = remember {
+        NumberFormat.getNumberInstance(Locale("en", "IN")).apply {
+            maximumFractionDigits = 0
+        }
+    }
+    val dateLabel = prices?.gold22KPerGram?.asOfDate
+        ?: prices?.gold24KPerGram?.asOfDate
+        ?: prices?.silverPerGram?.asOfDate
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFFFEF3C7),
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Diamond,
+                                contentDescription = "Gold & Silver",
+                                tint = Color(0xFFB45309),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        "Gold & Silver • Bangalore",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = dateLabel ?: if (prices?.hasAnyPrice == true) "Per gram" else "Tap Sync Live",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (prices != null && prices.hasAnyPrice) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    MetalRateColumn(
+                        label = "22K Gold",
+                        rate = prices.gold22KPerGram,
+                        inrFormat = inrFormat,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetalRateColumn(
+                        label = "24K Gold",
+                        rate = prices.gold24KPerGram,
+                        inrFormat = inrFormat,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MetalRateColumn(
+                        label = "Silver",
+                        rate = prices.silverPerGram,
+                        inrFormat = inrFormat,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            } else {
+                Text(
+                    "Tap Sync Live to fetch Bangalore gold & silver rates",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetalRateColumn(
+    label: String,
+    rate: AssetPrices?,
+    inrFormat: NumberFormat,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (rate != null && rate.latestPrice > 0) {
+            Text(
+                text = "₹${inrFormat.format(rate.latestPrice)}/g",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            val change = rate.latestPrice - rate.previousClosePrice
+            val changePct = if (rate.previousClosePrice > 0) (change / rate.previousClosePrice) * 100 else 0.0
+            val color = when {
+                abs(change) < 0.01 -> MaterialTheme.colorScheme.onSurfaceVariant
+                change > 0 -> Color(0xFF16A34A)
+                else -> MaterialTheme.colorScheme.error
+            }
+            val sign = when {
+                abs(change) < 0.01 -> ""
+                change > 0 -> "+"
+                else -> "-"
+            }
+            Text(
+                text = "$sign${"%.2f".format(abs(changePct))}%",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = color
+            )
+        } else {
+            Text(
+                text = "—",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }

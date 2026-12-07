@@ -3,6 +3,7 @@ package com.prajwal.utilities.tools.wealthtracker.data.network
 import android.util.Log
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.async
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
 
@@ -1110,5 +1111,56 @@ class MarketDataRepository private constructor() {
     suspend fun fetchMfExpenseRatio(fundName: String, amfiCode: String? = null): Double? {
         val prices = fetchMfFromMoneycontrol(fundName, amfiCode)
         return prices?.expenseRatio
+    }
+
+    /**
+     * Fetches live Bangalore retail Gold (22K & 24K) and Silver rates (per gram).
+     * Tier 1: Groww (__NEXT_DATA__ JSON). Tier 2: BankBazaar embedded JSON fallback.
+     */
+    suspend fun fetchBangaloreMetalPrices(): BangaloreMetalPrices =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.coroutineScope {
+                val growwGoldDeferred = async {
+                    fetchHtml("https://groww.in/gold-rates/gold-rate-today-in-bangalore")
+                        ?.let { BangaloreMetalsParser.parseGrowwGoldBangalore(it) }
+                }
+                val growwSilverDeferred = async {
+                    fetchHtml("https://groww.in/silver-rates/silver-rate-today-in-bangalore")
+                        ?.let { BangaloreMetalsParser.parseGrowwSilverBangalore(it) }
+                }
+
+                val growwGold = growwGoldDeferred.await()
+                var gold22 = growwGold?.first
+                var gold24 = growwGold?.second
+                var silver = growwSilverDeferred.await()
+
+                if (gold22 == null || gold24 == null || silver == null) {
+                    val bbHtml = fetchHtml("https://www.bankbazaar.com/silver-rate-bangalore.html")
+                    if (bbHtml != null) {
+                        val fallback = BangaloreMetalsParser.parseBankBazaarBangalore(bbHtml)
+                        if (gold22 == null) gold22 = fallback.gold22KPerGram
+                        if (gold24 == null) gold24 = fallback.gold24KPerGram
+                        if (silver == null) silver = fallback.silverPerGram
+                    }
+                }
+
+                BangaloreMetalPrices(
+                    gold22KPerGram = gold22,
+                    gold24KPerGram = gold24,
+                    silverPerGram = silver
+                )
+            }
+        }
+
+    private fun fetchHtml(url: String): String? {
+        return try {
+            val request = okhttp3.Request.Builder().url(url).build()
+            sharedOkHttpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) response.body?.string() else null
+            }
+        } catch (e: Exception) {
+            Log.w("MarketDataRepo", "Failed to fetch $url: ${e.message}")
+            null
+        }
     }
 }

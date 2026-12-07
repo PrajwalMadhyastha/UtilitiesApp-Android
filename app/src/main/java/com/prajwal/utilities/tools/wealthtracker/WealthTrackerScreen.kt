@@ -61,6 +61,7 @@ fun WealthTrackerScreen(
     val autoSnapshotDayOfMonth by viewModel.autoSnapshotDayOfMonth.collectAsState()
     val includeRetirementInTotal by viewModel.includeRetirementInTotal.collectAsState()
     val nifty50Prices by viewModel.nifty50Prices.collectAsState()
+    val bangaloreMetalPrices by viewModel.bangaloreMetalPrices.collectAsState()
     var selectedTab by remember { mutableStateOf(WealthTab.PORTFOLIO) }
 
     val isBiometricEnabled by viewModel.isBiometricEnabled.collectAsState()
@@ -191,26 +192,59 @@ fun WealthTrackerScreen(
         }
     }
 
-    // Observe lifecycle to reset authentication on background and prompt on foreground
+    // Register device-lock listener (idempotent) and manage biometric unlock prompt
+    LaunchedEffect(Unit) {
+        BiometricSessionManager.ensureRegistered(context)
+    }
+
+    var isPromptShowing by remember { mutableStateOf(false) }
+    var hasAutoPrompted by remember { mutableStateOf(false) }
+
+    val triggerUnlock: () -> Unit = {
+        if (!isPromptShowing) {
+            val activity = context as? FragmentActivity
+            if (activity != null && BiometricHelper.isBiometricAvailable(activity)) {
+                isPromptShowing = true
+                coroutineScope.launch {
+                    try {
+                        val success = BiometricHelper.authenticate(
+                            activity = activity,
+                            title = "Unlock Wealth Tracker",
+                            subtitle = "Verify your identity to access your portfolio"
+                        )
+                        if (success) {
+                            viewModel.setAuthenticated(true)
+                        }
+                    } finally {
+                        isPromptShowing = false
+                    }
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(isBiometricEnabled, isAuthenticated) {
+        if (!isBiometricEnabled || isAuthenticated) {
+            hasAutoPrompted = false
+        } else if (!hasAutoPrompted && !isPromptShowing &&
+            lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        ) {
+            hasAutoPrompted = true
+            triggerUnlock()
+        }
+    }
+
+    // Observe lifecycle to auto-prompt on resume when locked; stay unlocked across app switches
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
-                viewModel.setAuthenticated(false)
+                if (!isPromptShowing) {
+                    hasAutoPrompted = false
+                }
             } else if (event == Lifecycle.Event.ON_RESUME) {
-                if (currentIsBiometricEnabled && !currentIsAuthenticated) {
-                    val activity = context as? FragmentActivity
-                    if (activity != null && BiometricHelper.isBiometricAvailable(activity)) {
-                        coroutineScope.launch {
-                            val success = BiometricHelper.authenticate(
-                                activity = activity,
-                                title = "Unlock Wealth Tracker",
-                                subtitle = "Verify your identity to access your portfolio"
-                            )
-                            if (success) {
-                                viewModel.setAuthenticated(true)
-                            }
-                        }
-                    }
+                if (currentIsBiometricEnabled && !currentIsAuthenticated && !hasAutoPrompted && !isPromptShowing) {
+                    hasAutoPrompted = true
+                    triggerUnlock()
                 }
             }
         }
@@ -243,21 +277,7 @@ fun WealthTrackerScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     Text("Wealth Tracker is locked", style = MaterialTheme.typography.titleLarge)
                     Spacer(modifier = Modifier.height(16.dp))
-                    Button(onClick = {
-                        val activity = context as? FragmentActivity
-                        if (activity != null) {
-                            coroutineScope.launch {
-                                val success = BiometricHelper.authenticate(
-                                    activity = activity,
-                                    title = "Unlock Wealth Tracker",
-                                    subtitle = "Verify your identity to access your portfolio"
-                                )
-                                if (success) {
-                                    viewModel.setAuthenticated(true)
-                                }
-                            }
-                        }
-                    }) {
+                    Button(onClick = triggerUnlock) {
                         Text("Unlock")
                     }
                 }
@@ -411,6 +431,7 @@ fun WealthTrackerScreen(
                     sortOption = holdingsSortOption,
                     sortAscending = holdingsSortAscending,
                     nifty50Prices = nifty50Prices,
+                    bangaloreMetalPrices = bangaloreMetalPrices,
                     onSortOptionChanged = viewModel::onSortChipClicked,
                     onSearchQueryChanged = viewModel::updateSearchQuery,
                     onAddHolding = viewModel::addHolding,
@@ -443,6 +464,7 @@ fun WealthTrackerScreen(
                         includeRetirement = includeRetirementInTotal,
                         lastAutoSyncTimestamp = viewModel.lastAutoSyncTimestamp.collectAsState().value,
                         nifty50Prices = nifty50Prices,
+                        bangaloreMetalPrices = bangaloreMetalPrices,
                         totalDividendsEarned = totalDividends,
                     onToggleIncludeRetirement = viewModel::toggleIncludeRetirementInTotal,
                     onSyncNow = {
