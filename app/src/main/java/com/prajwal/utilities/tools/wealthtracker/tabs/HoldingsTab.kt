@@ -38,6 +38,40 @@ import java.util.Locale
 
 import com.prajwal.utilities.tools.wealthtracker.data.network.AssetPrices
 
+internal val ASSET_CLASS_FILTERS = listOf(
+    "All", "Equity", "Arbitrage", "Debt", "Gold", "Silver", "REITs", "Retirement"
+)
+
+internal val INSTRUMENT_TYPE_FILTERS = listOf(
+    "All", "Stocks", "Mutual Funds", "SGBs", "NPS", "PF"
+)
+
+/** Filters holdings by selected asset class and instrument type. */
+internal fun filterHoldings(
+    holdings: List<HoldingEntity>,
+    selectedAssetClass: String,
+    selectedInstrument: String
+): List<HoldingEntity> {
+    return holdings.filter { holding ->
+        val matchAssetClass = when (selectedAssetClass) {
+            "All" -> true
+            else -> holding.assetClass == selectedAssetClass
+        }
+        val matchInstrument = when (selectedInstrument) {
+            "All" -> true
+            "Stocks" -> holding.instrumentType == "Stock"
+            "Mutual Funds" -> holding.instrumentType == "MF"
+            "SGBs" -> holding.instrumentType == "SGB"
+            "NPS" -> holding.instrumentType.equals("NPS", ignoreCase = true)
+            "PF" -> holding.instrumentType.equals("PF", ignoreCase = true) ||
+                holding.instrumentType.equals("EPF", ignoreCase = true) ||
+                holding.instrumentType.equals("PPF", ignoreCase = true)
+            else -> false
+        }
+        matchAssetClass && matchInstrument
+    }
+}
+
 @Composable
 fun HoldingsTab(
     holdings: List<HoldingEntity>,
@@ -226,9 +260,6 @@ fun HoldingsTab(
             Nifty50Card(prices = nifty50Prices, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
 
             // Filters
-            val assetClassFilters = listOf("All", "Equity", "Arbitrage", "Debt", "Gold", "Silver", "REITs")
-            val instrumentFilters = listOf("All", "Stocks", "Mutual Funds", "SGBs")
-            
             var selectedAssetClass by remember { mutableStateOf("All") }
             var selectedInstrument by remember { mutableStateOf("All") }
             var showFilterSheet by remember { mutableStateOf(false) }
@@ -292,7 +323,7 @@ fun HoldingsTab(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("Asset Class", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(assetClassFilters) { filter ->
+                                items(ASSET_CLASS_FILTERS) { filter ->
                                     FilterChip(
                                         selected = selectedAssetClass == filter,
                                         onClick = { selectedAssetClass = filter },
@@ -305,7 +336,7 @@ fun HoldingsTab(
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text("Instrument Type", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(instrumentFilters) { filter ->
+                                items(INSTRUMENT_TYPE_FILTERS) { filter ->
                                     FilterChip(
                                         selected = selectedInstrument == filter,
                                         onClick = { selectedInstrument = filter },
@@ -326,20 +357,7 @@ fun HoldingsTab(
             }
 
             val filteredHoldings = remember(holdings, selectedAssetClass, selectedInstrument) {
-                holdings.filter { holding ->
-                    val matchAssetClass = when (selectedAssetClass) {
-                        "All" -> true
-                        else -> holding.assetClass == selectedAssetClass
-                    }
-                    val matchInstrument = when (selectedInstrument) {
-                        "All" -> true
-                        "Stocks" -> holding.instrumentType == "Stock"
-                        "Mutual Funds" -> holding.instrumentType == "MF"
-                        "SGBs" -> holding.instrumentType == "SGB"
-                        else -> true
-                    }
-                    matchAssetClass && matchInstrument
-                }
+                filterHoldings(holdings, selectedAssetClass, selectedInstrument)
             }
 
             val groupedAndSortedHoldings = remember(filteredHoldings, sortOption, sortAscending) {
