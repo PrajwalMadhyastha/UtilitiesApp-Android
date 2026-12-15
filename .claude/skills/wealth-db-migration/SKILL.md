@@ -22,5 +22,5 @@ description: Safely change the Wealth Tracker Room schema (add/alter a column, e
 5. **Register it** in `.addMigrations(...)` in `getDatabase`.
 6. **Build** so KSP exports the new schema: `JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home" ./gradlew assembleDebug`. Confirm `app/schemas/.../<new>.json` was created and compare it with the previous one — the column types, nullability and defaults in the JSON must match what your migration SQL produces, or Room will throw at startup.
 7. **Backup/restore**: if the change adds data the user would miss after a restore, update `data/BackupModels.kt` (`WealthBackup`) and the export/import code in the repository. New backup fields must have defaults so older backup files still import.
-8. **Tests**: `./gradlew testDebugUnitTest`. Update any test fixtures that construct the changed entity.
+8. **Tests**: `.claude/scripts/check.sh`. Update any test fixtures that construct the changed entity.
 9. Tell the user the version bump and that the migration runs on next app launch on their phone; suggest taking an in-app backup before installing.

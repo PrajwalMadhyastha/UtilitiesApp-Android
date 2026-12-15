@@ -21,4 +21,4 @@ Follow the shape of existing tools; `tools/challantracker/` is the cleanest rece
 7. **Secrets/API keys**: `local.properties` → `buildConfigField` in `app/build.gradle.kts`. Never hardcode.
 8. **Tests**: put pure logic (parsers, calculators) in plain Kotlin and add JVM tests under `app/src/test/java/com/prajwal/utilities/tools/<toolname>/`.
 9. **Docs**: add the tool to `README.md` "Available Tools" and to the tools list in `CLAUDE.md`.
-10. Verify: `./gradlew testDebugUnitTest assembleDebug` (with JAVA_HOME set), then `/run-app` and open the tool from the home hub.
+10. Verify: `.claude/scripts/check.sh`, then `/run-app` and open the tool from the home hub.

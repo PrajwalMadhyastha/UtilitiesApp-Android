@@ -22,7 +22,8 @@ export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 ./gradlew installDebug           # install on the connected device/emulator
 ```
 
-- Run a single test class: `./gradlew testDebugUnitTest --tests '*MilestoneCalculatorTest'`
+- **The verification gate is `.claude/scripts/check.sh`** (sets JAVA_HOME itself; builds the debug APK and reruns all unit tests, ~1 min; log in `.claude/work/check.log`). Run it before calling any code change done. Extra args go to Gradle: `.claude/scripts/check.sh --tests '*MilestoneCalculatorTest'`.
+- CI: `.github/workflows/android-ci.yml` runs the same build + unit tests on every PR to `main`.
 - `adb` is at `/opt/homebrew/bin/adb`; the `android` CLI (`android layout`, `android screen`) is installed for device inspection. Launch the app with `adb shell am start -n com.prajwal.utilities/.ui.MainActivity`.
 - The `/run-app` skill (`.claude/skills/run-app`) covers build → install → launch → screenshot.
 - There is no ktlint/detekt configured; follow `kotlin.code.style=official` and match surrounding code.
@@ -67,6 +68,23 @@ For any `WealthDatabase` change, follow the `/wealth-db-migration` skill (migrat
 
 ## Git
 
-- `main` is the default branch; work happens on feature branches (`feature/<tool>` or similar) merged via PR on `PrajwalMadhyastha/UtilitiesApp-Android`.
+- `main` is the default branch; work happens on branches cut from `origin/main` (`fix/<id>`, `feature/<id>`) merged via PR on `PrajwalMadhyastha/UtilitiesApp-Android`. There's no `develop` branch and GitHub issues aren't used.
 - Commit style: Conventional Commits with the tool as scope, e.g. `feat(wealth-tracker): …`, `fix(challan-tracker): …`.
-- Only commit or push when asked.
+- Only commit or push when asked (running `/implement` or `/ship-pr` counts as asking for that step).
+
+## Workflow skills
+
+A deliberately light pipeline for a personal app. Each step is optional; small changes can go straight to `/implement <description>`.
+
+| Step | Skill | Output |
+|---|---|---|
+| Plan | `/bug <description>` or `/feature <description>` | `.claude/work/specs/<id>.md` (no code changes) |
+| Build | `/implement <id>` | commit on `fix/<id>` / `feature/<id>`, `check.sh` passing |
+| Review | `/audit <id>` | a fresh `auditor` subagent writes `.claude/work/audits/<id>.md`: APPROVED / CHANGES REQUESTED |
+| Fix review findings | `/implement <id>` again | new commit, then `/audit <id>` again |
+| Deliver | `/ship-pr <id>` | push + PR to `main` (user-invoked only; never merges) |
+
+- `<id>` is a short kebab-case name prefixed with the tool, e.g. `wealth-xirr-negative`.
+- `.claude/work/` holds plans, audits and the check log. It's gitignored: plans are working notes, not history.
+- Plans with **Open questions** wait for the user's answer before `/implement` builds anything.
+- These are Claude-only. AGY doesn't read `.claude/`; if AGY should join the pipeline later, its own copies would be set up separately, with the user's say-so.
