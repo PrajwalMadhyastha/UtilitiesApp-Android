@@ -213,4 +213,52 @@ class TradebookImportPlannerTest {
         assertTrue(sell.dateMillis > buy.dateMillis)
         assertEquals(6.0, plan.projectedUnits(removeOpeningEntry = false), 1e-9)
     }
+
+    @Test
+    fun isinMatchingTwoHoldingsIsSkippedAsAmbiguous() {
+        // Same fund kept as two holdings (e.g. one per platform): don't guess which gets the trades.
+        val holdings = listOf(mf(1, "123456", 10.0), mf(2, "123456", 5.0))
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("SAMPLE FUND", "INF9", apr2, "BUY", 10.0, 10.0))),
+            holdings, emptyMap(), mapOf("INF9" to "123456")
+        )
+        assertTrue(plan.holdings.isEmpty())
+        assertEquals(UnmatchedInstrument("SAMPLE FUND", "INF9", 1, matchingHoldings = 2), plan.unmatched.single())
+    }
+
+    @Test
+    fun handEnteredSplitEntriesThatSumToTheDaysTradeAreDuplicates() {
+        // Owner logged the May 9 order as 1 + 15; the tradebook combines it into 16.
+        val holding = stock(1, "ACME", 16.0)
+        val existing = listOf(
+            tx(1, 1, may9 + 10 * hour, 1.0, 300.0),
+            tx(2, 1, may9 + 11 * hour, 15.0, 298.0)
+        )
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", may9, "BUY", 1.0, 300.0),
+                row("ACME", "INE1", may9, "BUY", 15.0, 298.0)
+            )),
+            listOf(holding), mapOf(1 to existing), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.newTrades.isEmpty())
+        assertEquals(1, plan.duplicateTradesSkipped)
+    }
+
+    @Test
+    fun sameDayEntriesThatDoNotSumUpAreNotTreatedAsDuplicates() {
+        val holding = stock(1, "ACME", 3.0)
+        val existing = listOf(
+            tx(1, 1, may9 + 10 * hour, 1.0, 300.0),
+            tx(2, 1, may9 + 11 * hour, 2.0, 298.0)
+        )
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", may9, "BUY", 16.0, 298.0))),
+            listOf(holding), mapOf(1 to existing), emptyMap()
+        ).holdings.single()
+
+        assertEquals(1, plan.newTrades.size)
+        assertEquals(0, plan.duplicateTradesSkipped)
+    }
 }

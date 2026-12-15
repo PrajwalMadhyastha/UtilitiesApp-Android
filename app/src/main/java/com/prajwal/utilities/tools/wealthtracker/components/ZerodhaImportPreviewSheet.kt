@@ -120,7 +120,7 @@ fun ZerodhaImportPreviewSheet(
                 if (plan.holdings.isEmpty()) {
                     item {
                         Text(
-                            "None of the instruments in this file match a holding in the app.",
+                            "None of the instruments in this file match exactly one holding in the app.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
@@ -144,7 +144,7 @@ fun ZerodhaImportPreviewSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "Not in app (${plan.unmatched.size}) — not imported",
+                                "Not imported (${plan.unmatched.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 modifier = Modifier.weight(1f)
                             )
@@ -154,7 +154,11 @@ fun ZerodhaImportPreviewSheet(
                     if (showUnmatched) {
                         items(plan.unmatched, key = { "unmatched-${it.isin}" }) { u ->
                             Text(
-                                "${u.symbol} · ${u.tradeCount} trade(s)",
+                                if (u.matchingHoldings > 1) {
+                                    "${u.symbol} · ${u.tradeCount} trade(s) · matches ${u.matchingHoldings} holdings, can't tell which"
+                                } else {
+                                    "${u.symbol} · ${u.tradeCount} trade(s) · not in app"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

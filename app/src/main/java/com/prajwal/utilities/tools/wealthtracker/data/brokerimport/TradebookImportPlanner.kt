@@ -47,7 +47,16 @@ data class HoldingImportPlan(
     }
 }
 
-data class UnmatchedInstrument(val symbol: String, val isin: String, val tradeCount: Int)
+/**
+ * An instrument from the tradebook that won't be imported: either no holding matches it, or
+ * [matchingHoldings] > 1 holdings do and we can't tell which one the trades belong to.
+ */
+data class UnmatchedInstrument(
+    val symbol: String,
+    val isin: String,
+    val tradeCount: Int,
+    val matchingHoldings: Int = 0
+)
 
 data class TradebookImportPlan(
     val holdings: List<HoldingImportPlan>,
@@ -107,11 +116,12 @@ object TradebookImportPlanner {
         val byHolding = linkedMapOf<Int, MutableList<String>>()
         val unmatched = mutableListOf<UnmatchedInstrument>()
         for ((isin, trades) in tradesByIsin) {
-            val holding = findHolding(holdings, symbolByIsin.getValue(isin), isin, isinToSchemeCode)
-            if (holding == null) {
-                unmatched += UnmatchedInstrument(symbolByIsin.getValue(isin), isin, trades.size)
+            val matches = findHoldings(holdings, symbolByIsin.getValue(isin), isin, isinToSchemeCode)
+            if (matches.size == 1) {
+                byHolding.getOrPut(matches.single().id) { mutableListOf() } += isin
             } else {
-                byHolding.getOrPut(holding.id) { mutableListOf() } += isin
+                // None, or ambiguous (e.g. the same fund kept as two holdings): never guess.
+                unmatched += UnmatchedInstrument(symbolByIsin.getValue(isin), isin, trades.size, matches.size)
             }
         }
 
@@ -132,6 +142,16 @@ object TradebookImportPlanner {
                 }
                 if (match != null) {
                     unconsumed.remove(match)
+                    duplicates++
+                    continue
+                }
+                // The owner may have logged one tradebook day as several entries (e.g. 1 + 15
+                // for a 16-unit order). If that day's same-side entries add up, it's a duplicate.
+                val sameDay = unconsumed.filter { tx ->
+                    tx.type == trade.type && istDay(tx.timestamp) == istDay(trade.dateMillis)
+                }
+                if (sameDay.size > 1 && abs(sameDay.sumOf { it.units } - trade.units) < UNITS_TOLERANCE) {
+                    unconsumed.removeAll(sameDay)
                     duplicates++
                 } else {
                     newTrades += trade
@@ -160,16 +180,16 @@ object TradebookImportPlanner {
         )
     }
 
-    private fun findHolding(
+    private fun findHoldings(
         holdings: List<HoldingEntity>,
         symbol: String,
         isin: String,
         isinToSchemeCode: Map<String, String>
-    ): HoldingEntity? {
+    ): List<HoldingEntity> {
         val schemeCode = isinToSchemeCode[isin]
         val normalizedSymbol = normalize(symbol)
-        return holdings.firstOrNull { h ->
-            if (h.isManual) return@firstOrNull false
+        return holdings.filter { h ->
+            if (h.isManual) return@filter false
             when {
                 h.identifier.equals(isin, ignoreCase = true) -> true
                 h.instrumentType == "MF" -> schemeCode != null && h.identifier.trim() == schemeCode
