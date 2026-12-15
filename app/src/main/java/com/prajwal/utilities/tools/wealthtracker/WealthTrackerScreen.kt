@@ -24,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import kotlinx.coroutines.launch
+import com.prajwal.utilities.tools.wealthtracker.components.ZerodhaImportPreviewSheet
 import com.prajwal.utilities.tools.wealthtracker.tabs.AllocateTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.HoldingsTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.MilestonesTab
@@ -91,6 +92,44 @@ fun WealthTrackerScreen(
         if (uri != null) {
             pendingImportUri = uri  // Defer — show confirmation dialog first
         }
+    }
+
+    // Zerodha tradebook import: pick CSVs → preview sheet → confirm
+    val zerodhaImport by viewModel.zerodhaImport.collectAsState()
+    val zerodhaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.previewZerodhaImport(uris, context.contentResolver)
+    }
+    when (val state = zerodhaImport) {
+        is ZerodhaImportState.Preview -> ZerodhaImportPreviewSheet(
+            plan = state.plan,
+            skippedLines = state.skippedLines,
+            amfiUnavailable = state.amfiUnavailable,
+            onConfirm = { viewModel.confirmZerodhaImport(it) },
+            onDismiss = { viewModel.dismissZerodhaImport() }
+        )
+        is ZerodhaImportState.Loading -> AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text("Zerodha import") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text("Reading tradebook…")
+                }
+            }
+        )
+        is ZerodhaImportState.Done -> LaunchedEffect(state) {
+            Toast.makeText(context, state.message, Toast.LENGTH_LONG).show()
+            viewModel.dismissZerodhaImport()
+        }
+        is ZerodhaImportState.Failed -> AlertDialog(
+            onDismissRequest = { viewModel.dismissZerodhaImport() },
+            title = { Text("Zerodha import") },
+            text = { Text(state.message) },
+            confirmButton = { TextButton(onClick = { viewModel.dismissZerodhaImport() }) { Text("OK") } }
+        )
+        ZerodhaImportState.Idle -> Unit
     }
 
     // Import confirmation dialog
@@ -355,6 +394,13 @@ fun WealthTrackerScreen(
                             onClick = {
                                 showMenu = false
                                 importLauncher.launch(arrayOf("application/json", "*/*"))
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Import Zerodha Tradebook (CSV)") },
+                            onClick = {
+                                showMenu = false
+                                zerodhaLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel"))
                             }
                         )
                         DropdownMenuItem(

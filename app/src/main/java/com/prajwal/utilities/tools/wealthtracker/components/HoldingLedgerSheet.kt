@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.prajwal.utilities.tools.wealthtracker.data.MilestoneCalculator
+import com.prajwal.utilities.tools.wealthtracker.data.TransactionLedger
 import com.prajwal.utilities.tools.wealthtracker.data.XirrCalculator
 import com.prajwal.utilities.tools.wealthtracker.data.db.HoldingEntity
 import com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity
@@ -307,6 +308,7 @@ private fun TransactionItemCard(
     val isBuy = transaction.type == TransactionType.BUY
     val typeColor = if (isBuy) Color(0xFF16A34A) else MaterialTheme.colorScheme.error
     val totalCashFlow = transaction.units * transaction.pricePerUnit
+    val isBonusOrSplit = TransactionLedger.isBonusOrSplit(transaction)
 
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -339,7 +341,7 @@ private fun TransactionItemCard(
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
-                                text = transaction.type,
+                                text = if (isBonusOrSplit) "BONUS / SPLIT" else transaction.type,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = typeColor
@@ -382,13 +384,15 @@ private fun TransactionItemCard(
             ) {
                 Column {
                     Text(
-                        text = "${if (isBuy) "+" else "-"}${transaction.units} units @ ${MilestoneCalculator.formatInrExact(transaction.pricePerUnit, showDecimals = true)}",
+                        text = if (isBonusOrSplit) "+${transaction.units} units (no cost)"
+                        else "${if (isBuy) "+" else "-"}${transaction.units} units @ ${MilestoneCalculator.formatInrExact(transaction.pricePerUnit, showDecimals = true)}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Medium
                     )
                 }
                 Text(
-                    text = "${if (isBuy) "-" else "+"}${MilestoneCalculator.formatInrExact(totalCashFlow, showDecimals = true)}",
+                    text = if (isBonusOrSplit) MilestoneCalculator.formatInrExact(0.0, showDecimals = true)
+                    else "${if (isBuy) "-" else "+"}${MilestoneCalculator.formatInrExact(totalCashFlow, showDecimals = true)}",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = typeColor
