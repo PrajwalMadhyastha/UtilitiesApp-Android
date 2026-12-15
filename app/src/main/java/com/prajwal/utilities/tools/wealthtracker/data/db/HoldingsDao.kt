@@ -5,7 +5,9 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
+import com.prajwal.utilities.tools.wealthtracker.data.TransactionLedger
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -63,4 +65,22 @@ interface HoldingsDao {
 
     @Query("DELETE FROM dividend_events WHERE symbol = :symbol")
     suspend fun deleteDividendEventsForSymbol(symbol: String)
+
+    /**
+     * Applies one holding's broker import atomically: drop the synthetic opening entry (if any),
+     * add the imported trades, then recompute units and cost from the full ledger.
+     * Either all of it lands or none of it does.
+     */
+    @Transaction
+    suspend fun applyImportForHolding(
+        holdingId: Int,
+        removeTransaction: TransactionEntity?,
+        newTransactions: List<TransactionEntity>
+    ) {
+        removeTransaction?.let { deleteTransaction(it) }
+        newTransactions.forEach { insertTransaction(it) }
+        val holding = getHoldingById(holdingId) ?: return
+        val totals = TransactionLedger.recalculate(getTransactionsForHoldingSync(holdingId))
+        updateHolding(holding.copy(unitsHeld = totals.units, investedAmount = totals.invested))
+    }
 }

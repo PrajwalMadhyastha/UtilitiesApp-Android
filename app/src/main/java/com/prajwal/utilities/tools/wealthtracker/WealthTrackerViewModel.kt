@@ -969,7 +969,8 @@ class WealthTrackerViewModel(
                     skipped += parsed.skippedLines.size
                 }
 
-                val hasMf = files.flatten().any { it.segment.equals("MF", ignoreCase = true) || it.isin.startsWith("INF") }
+                // Only the MF segment needs AMFI: ETFs also have INF… ISINs but are matched by symbol.
+                val hasMf = files.flatten().any { it.segment.equals("MF", ignoreCase = true) }
                 var amfiUnavailable = false
                 val isinToSchemeCode: Map<String, String> = if (hasMf) {
                     try {
@@ -1012,14 +1013,13 @@ class WealthTrackerViewModel(
                 for (selection in selections) {
                     val plan = preview.plan.holdings.firstOrNull { it.isin == selection.isin } ?: continue
                     val holdingId = plan.holding.id
-                    if (selection.removeOpeningEntry) {
-                        plan.openingEntry?.let { repository.deleteTransaction(it) }
-                    }
-                    for (trade in plan.newTrades + selection.adjustments) {
-                        repository.insertTransaction(trade.toEntity(holdingId))
-                        trades++
-                    }
-                    recalculateHoldingFromTransactions(holdingId)
+                    val toInsert = (plan.newTrades + selection.adjustments).map { it.toEntity(holdingId) }
+                    repository.applyImportForHolding(
+                        holdingId = holdingId,
+                        removeTransaction = if (selection.removeOpeningEntry) plan.openingEntry else null,
+                        newTransactions = toInsert
+                    )
+                    trades += toInsert.size
                     holdingsUpdated++
 
                     val after = repository.getHoldingById(holdingId)?.unitsHeld ?: 0.0
