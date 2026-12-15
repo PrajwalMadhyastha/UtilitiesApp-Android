@@ -100,6 +100,16 @@ class ZerodhaTradebookParserTest {
     }
 
     @Test
+    fun errorNamesEveryMissingColumnIncludingTheDate() {
+        try {
+            ZerodhaTradebookParser.parse("symbol,isin,trade_type,quantity\nACME,INE1,buy,1")
+            fail("expected TradebookFormatException")
+        } catch (e: TradebookFormatException) {
+            assertTrue(e.message!!, e.message!!.contains("price") && e.message!!.contains("trade_date"))
+        }
+    }
+
+    @Test
     fun badRowsAreReportedAsSkipped() {
         val csv = """
             $header

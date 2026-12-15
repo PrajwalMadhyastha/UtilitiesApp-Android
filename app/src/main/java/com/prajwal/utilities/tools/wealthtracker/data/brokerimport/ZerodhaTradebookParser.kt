@@ -52,11 +52,10 @@ object ZerodhaTradebookParser {
         val header = splitCsvLine(lines[headerIndex]).map { it.trim().lowercase(Locale.ROOT) }
         val col = header.withIndex().associate { (i, name) -> name to i }
 
-        val missing = REQUIRED.filter { it !in col }
-        if (missing.isNotEmpty() || ("order_execution_time" !in col && "trade_date" !in col)) {
-            throw TradebookFormatException(
-                "Not a Zerodha tradebook CSV (missing: ${(missing.ifEmpty { listOf("trade_date") }).joinToString()})"
-            )
+        val missing = REQUIRED.filter { it !in col } +
+            if ("order_execution_time" !in col && "trade_date" !in col) listOf("trade_date") else emptyList()
+        if (missing.isNotEmpty()) {
+            throw TradebookFormatException("Not a Zerodha tradebook CSV (missing: ${missing.joinToString()})")
         }
 
         val rows = mutableListOf<TradebookRow>()

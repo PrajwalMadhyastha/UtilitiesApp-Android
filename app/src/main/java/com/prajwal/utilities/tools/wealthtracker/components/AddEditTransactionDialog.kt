@@ -55,10 +55,14 @@ fun AddEditTransactionDialog(
     val dateFmt = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
     val units = unitsStr.toDoubleOrNull() ?: 0.0
-    val secondVal = secondFieldStr.toDoubleOrNull() ?: 0.0
+    val secondParsed = secondFieldStr.toDoubleOrNull()
+    val secondVal = secondParsed ?: 0.0
+    // A BUY with an explicit 0 is a bonus/split: units arrive at no cost.
+    val isBonusOrSplit = type == TransactionType.BUY && secondParsed == 0.0
+    val secondValid = secondParsed != null && (secondParsed > 0.0 || isBonusOrSplit)
 
     val unitsError = saveAttempted && units <= 0.0
-    val secondValueError = saveAttempted && secondVal <= 0.0
+    val secondValueError = saveAttempted && !secondValid
 
     val pricePerUnit = if (isMf) {
         if (units > 0) secondVal / units else 0.0
@@ -196,7 +200,17 @@ fun AddEditTransactionDialog(
                     singleLine = true,
                     isError = secondValueError,
                     supportingText = if (secondValueError) {
-                        { Text(if (isMf) "Enter a valid amount > 0" else "Enter a valid price > 0") }
+                        {
+                            Text(
+                                when {
+                                    type == TransactionType.SELL -> if (isMf) "Enter a valid amount > 0" else "Enter a valid price > 0"
+                                    isMf -> "Enter an amount (0 for a bonus/split)"
+                                    else -> "Enter a price (0 for a bonus/split)"
+                                }
+                            )
+                        }
+                    } else if (isBonusOrSplit) {
+                        { Text("₹0 = bonus / split: adds units without adding cost") }
                     } else if (isMf && latestPrice > 0) {
                         { Text("Latest NAV: ${MilestoneCalculator.formatInrExact(latestPrice, showDecimals = true)}") }
                     } else if (!isMf && latestPrice > 0 && secondFieldStr != latestPrice.toString()) {
@@ -271,7 +285,7 @@ fun AddEditTransactionDialog(
             Button(
                 onClick = {
                     saveAttempted = true
-                    if (units > 0 && secondVal > 0) {
+                    if (units > 0 && secondValid) {
                         onSave(
                             TransactionEntity(
                                 id = initialTransaction?.id ?: 0,

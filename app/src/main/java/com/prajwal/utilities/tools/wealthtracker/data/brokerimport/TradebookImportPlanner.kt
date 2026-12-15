@@ -173,7 +173,9 @@ object TradebookImportPlanner {
             when {
                 h.identifier.equals(isin, ignoreCase = true) -> true
                 h.instrumentType == "MF" -> schemeCode != null && h.identifier.trim() == schemeCode
-                else -> normalize(h.identifier) == normalizedSymbol
+                // Stocks, ETFs, REITs/InvITs are all saved as "Stock"; SGBs trade on NSE by symbol.
+                h.instrumentType == "Stock" || h.instrumentType == "SGB" -> normalize(h.identifier) == normalizedSymbol
+                else -> false
             }
         }
     }
