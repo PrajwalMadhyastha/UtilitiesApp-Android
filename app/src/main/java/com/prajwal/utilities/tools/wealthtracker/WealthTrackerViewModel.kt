@@ -842,13 +842,22 @@ class WealthTrackerViewModel(
         viewModelScope.launch { prefs.updateExpectedReturn(percent) }
     }
 
-    /** Saved lump-sum allocator percentages, keyed by asset class. */
+    /** Saved lump-sum allocator percentages per group ("Equity|MF" -> % of the lump sum). */
     val allocationPercents: StateFlow<Map<String, Double>> = prefs.allocationPercents
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
-    /** Persist the lump-sum allocator percentages. */
+    /** Saved lump-sum allocator percentages per holding (holding id -> % of its group's amount). */
+    val allocationHoldingPercents: StateFlow<Map<String, Double>> = prefs.allocationHoldingPercents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    /** Persist the lump-sum allocator group percentages. */
     fun updateAllocationPercents(percents: Map<String, Double>) {
         viewModelScope.launch { prefs.updateAllocationPercents(percents) }
+    }
+
+    /** Persist the lump-sum allocator per-holding percentages. */
+    fun updateAllocationHoldingPercents(percents: Map<String, Double>) {
+        viewModelScope.launch { prefs.updateAllocationHoldingPercents(percents) }
     }
 
     fun exportData(uri: Uri, contentResolver: ContentResolver, onComplete: (Boolean) -> Unit) {

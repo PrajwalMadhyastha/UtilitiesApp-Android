@@ -1,10 +1,13 @@
 package com.prajwal.utilities.tools.wealthtracker.tabs
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,63 +18,76 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.prajwal.utilities.tools.wealthtracker.data.AllocationGroup
+import com.prajwal.utilities.tools.wealthtracker.data.AllocationResult
 import com.prajwal.utilities.tools.wealthtracker.data.AllocationTarget
 import com.prajwal.utilities.tools.wealthtracker.data.LumpsumAllocator
 import com.prajwal.utilities.tools.wealthtracker.data.MilestoneCalculator
 import com.prajwal.utilities.tools.wealthtracker.data.db.HoldingEntity
 
-/** Asset classes in the order the rest of the app lists them. Retirement (PF/NPS) can't take a lump sum. */
-private val ALLOCATABLE_CLASS_ORDER = listOf("Equity", "Arbitrage", "Debt", "Gold", "Silver", "REITs")
-private const val RETIREMENT_CLASS = "Retirement"
+private val PERCENT_INPUT = Regex("""\d{0,3}(\.\d{0,2})?""")
+private val AMOUNT_INPUT = Regex("""\d*\.?\d{0,2}""")
 
 /**
- * Lump-sum allocation calculator: the user enters an amount and a % per asset class; each class's
- * share is split equally across the holdings ticked in it. Percentages are persisted via
- * [onPercentsChange]; the amount and the ticks reset each visit.
+ * Lump-sum allocation calculator, two levels:
+ *  1. a % of the lump sum per group (asset class × instrument type, e.g. "Equity · Mutual funds");
+ *  2. a % of the group's amount per holding. Holdings without a % get nothing; the rest of the
+ *     group's amount is shown as not yet assigned.
+ * Both levels of % are saved; the amount resets each visit. Groups at 0% are collapsed until tapped.
  */
 @Composable
 fun AllocateTab(
     holdings: List<HoldingEntity>,
-    savedPercents: Map<String, Double>,
-    onPercentsChange: (Map<String, Double>) -> Unit
+    savedGroupPercents: Map<String, Double>,
+    savedHoldingPercents: Map<String, Double>,
+    onGroupPercentsChange: (Map<String, Double>) -> Unit,
+    onHoldingPercentsChange: (Map<String, Double>) -> Unit
 ) {
-    val eligible = remember(holdings) {
-        holdings.filter { it.assetClass != RETIREMENT_CLASS && it.unitsHeld > 0.0 }
-    }
-    val holdingsByClass = remember(eligible) {
-        val grouped = eligible.groupBy { it.assetClass }
-        val ordered = ALLOCATABLE_CLASS_ORDER.filter { it in grouped } + grouped.keys.filter { it !in ALLOCATABLE_CLASS_ORDER }.sorted()
-        ordered.associateWith { cls -> grouped.getValue(cls).sortedBy { it.name.lowercase() } }
-    }
-
-    if (holdingsByClass.isEmpty()) {
+    val groups = remember(holdings) { LumpsumAllocator.groupHoldings(holdings) }
+    if (groups.isEmpty()) {
         EmptyAllocateState()
         return
     }
 
     var amountText by remember { mutableStateOf("") }
-    val percentTexts = remember { mutableStateMapOf<String, String>() }
-    var percentsLoaded by remember { mutableStateOf(false) }
-    var untickedIds by remember { mutableStateOf(setOf<Int>()) }
+    val groupTexts = remember { mutableStateMapOf<String, String>() }
+    val holdingTexts = remember { mutableStateMapOf<String, String>() }
+    var groupsLoaded by remember { mutableStateOf(false) }
+    var holdingsLoaded by remember { mutableStateOf(false) }
+    var manuallyExpanded by remember { mutableStateOf(setOf<String>()) }
 
-    // Saved percentages arrive asynchronously from DataStore: fill the fields once, then the
-    // fields are the source of truth (so saving doesn't fight with typing).
-    LaunchedEffect(savedPercents) {
-        if (!percentsLoaded && savedPercents.isNotEmpty()) {
-            savedPercents.forEach { (cls, pct) -> percentTexts.putIfAbsent(cls, formatPercent(pct)) }
-            percentsLoaded = true
+    // Saved %s arrive asynchronously from DataStore: fill the fields once, then the fields are the
+    // source of truth (so saving doesn't fight with typing).
+    LaunchedEffect(savedGroupPercents) {
+        if (!groupsLoaded && savedGroupPercents.isNotEmpty()) {
+            savedGroupPercents.forEach { (k, v) -> groupTexts.putIfAbsent(k, formatPercent(v)) }
+            groupsLoaded = true
+        }
+    }
+    LaunchedEffect(savedHoldingPercents) {
+        if (!holdingsLoaded && savedHoldingPercents.isNotEmpty()) {
+            savedHoldingPercents.forEach { (k, v) -> holdingTexts.putIfAbsent(k, formatPercent(v)) }
+            holdingsLoaded = true
         }
     }
 
-    fun percentOf(cls: String): Double = percentTexts[cls]?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
-    fun tickedIn(cls: String): List<HoldingEntity> = holdingsByClass[cls].orEmpty().filter { it.id !in untickedIds }
+    fun parsePercent(text: String?): Double = text?.toDoubleOrNull()?.takeIf { it > 0.0 } ?: 0.0
+    fun positivePercents(texts: Map<String, String>): Map<String, Double> =
+        texts.mapValues { parsePercent(it.value) }.filterValues { it > 0.0 }
 
     val amount = amountText.toDoubleOrNull() ?: 0.0
-    val targets = holdingsByClass.keys
-        .filter { tickedIn(it).isNotEmpty() }
-        .map { AllocationTarget(key = it, label = it, percent = percentOf(it)) }
-    val result = LumpsumAllocator.allocate(amount, targets)
-    val classAmounts = result.lines.associate { it.key to it.amount }
+    val groupResult = LumpsumAllocator.allocate(
+        amount,
+        groups.map { AllocationTarget(it.key, it.label, parsePercent(groupTexts[it.key])) }
+    )
+    val groupAmounts = groupResult.lines.associate { it.key to it.amount }
+    val holdingResults = groups.associate { group ->
+        group.key to LumpsumAllocator.allocate(
+            groupAmounts[group.key] ?: 0.0,
+            group.holdings.map { AllocationTarget(it.id.toString(), it.name, parsePercent(holdingTexts[it.id.toString()])) }
+        )
+    }
+    val assignedTotal = holdingResults.values.sumOf { it.allocatedAmount }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -87,7 +103,7 @@ fun AllocateTab(
                     Text("Lump sum to invest", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     OutlinedTextField(
                         value = amountText,
-                        onValueChange = { text -> if (text.isEmpty() || text.matches(Regex("""\d*\.?\d{0,2}"""))) amountText = text },
+                        onValueChange = { if (it.isEmpty() || it.matches(AMOUNT_INPUT)) amountText = it },
                         modifier = Modifier.fillMaxWidth(),
                         label = { Text("Amount") },
                         prefix = { Text("₹") },
@@ -95,7 +111,7 @@ fun AllocateTab(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                     )
                     Text(
-                        "Set a % for each asset class. Each class's share is split equally across the holdings you tick.",
+                        "Give each group a % of the lump sum, then give the holdings you want to buy a % of their group.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                     )
@@ -103,40 +119,41 @@ fun AllocateTab(
             }
         }
 
-        items(holdingsByClass.keys.toList(), key = { it }) { cls ->
-            val ticked = tickedIn(cls)
-            val classAmount = classAmounts[cls] ?: 0.0
-            val holdingAmounts = LumpsumAllocator.splitEqually(classAmount, ticked.map { it.id.toString() })
-            AssetClassCard(
-                assetClass = cls,
-                holdings = holdingsByClass.getValue(cls),
-                percentText = percentTexts[cls].orEmpty(),
-                classAmount = classAmount,
-                showAmounts = amount > 0.0 && !result.isOverAllocated,
-                isExcluded = ticked.isEmpty(),
-                isTicked = { it.id !in untickedIds },
-                amountFor = { holdingAmounts[it.id.toString()] ?: 0.0 },
+        items(groups, key = { it.key }) { group ->
+            val groupPercent = parsePercent(groupTexts[group.key])
+            GroupCard(
+                group = group,
+                percentText = groupTexts[group.key].orEmpty(),
+                groupAmount = groupAmounts[group.key] ?: 0.0,
+                holdingResult = holdingResults.getValue(group.key),
+                showAmounts = amount > 0.0 && !groupResult.isOverAllocated,
+                expanded = groupPercent > 0.0 || group.key in manuallyExpanded,
+                holdingPercentText = { holdingTexts[it.id.toString()].orEmpty() },
+                onToggleExpanded = {
+                    manuallyExpanded = if (group.key in manuallyExpanded) manuallyExpanded - group.key else manuallyExpanded + group.key
+                },
                 onPercentChange = { text ->
-                    if (text.isEmpty() || text.matches(Regex("""\d{0,3}(\.\d{0,2})?"""))) {
-                        percentTexts[cls] = text
-                        percentsLoaded = true
-                        onPercentsChange(
-                            holdingsByClass.keys.associateWith { percentOf(it) }.filterValues { it > 0.0 }
-                        )
+                    if (text.isEmpty() || text.matches(PERCENT_INPUT)) {
+                        groupTexts[group.key] = text
+                        groupsLoaded = true
+                        // Only current groups: drops stale keys such as v1's class-only "Equity".
+                        onGroupPercentsChange(positivePercents(groupTexts).filterKeys { k -> groups.any { it.key == k } })
                     }
                 },
-                onTickChange = { holding, tick ->
-                    untickedIds = if (tick) untickedIds - holding.id else untickedIds + holding.id
+                onHoldingPercentChange = { holding, text ->
+                    if (text.isEmpty() || text.matches(PERCENT_INPUT)) {
+                        holdingTexts[holding.id.toString()] = text
+                        holdingsLoaded = true
+                        onHoldingPercentsChange(positivePercents(holdingTexts))
+                    }
                 }
             )
         }
 
         item {
             AllocationSummaryCard(
-                totalPercent = result.totalPercent,
-                isOverAllocated = result.isOverAllocated,
-                allocated = result.allocatedAmount,
-                unallocated = result.unallocatedAmount,
+                groupResult = groupResult,
+                assigned = assignedTotal,
                 hasAmount = amount > 0.0
             )
         }
@@ -144,97 +161,131 @@ fun AllocateTab(
 }
 
 @Composable
-private fun AssetClassCard(
-    assetClass: String,
-    holdings: List<HoldingEntity>,
+private fun GroupCard(
+    group: AllocationGroup,
     percentText: String,
-    classAmount: Double,
+    groupAmount: Double,
+    holdingResult: AllocationResult,
     showAmounts: Boolean,
-    isExcluded: Boolean,
-    isTicked: (HoldingEntity) -> Boolean,
-    amountFor: (HoldingEntity) -> Double,
+    expanded: Boolean,
+    holdingPercentText: (HoldingEntity) -> String,
+    onToggleExpanded: () -> Unit,
     onPercentChange: (String) -> Unit,
-    onTickChange: (HoldingEntity, Boolean) -> Unit
+    onHoldingPercentChange: (HoldingEntity, String) -> Unit
 ) {
+    val holdingAmounts = holdingResult.lines.associate { it.key to it.amount }
     Card(modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(2.dp)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(onClick = onToggleExpanded),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(assetClass, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(group.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
-                        when {
-                            isExcluded -> "Excluded: no holdings ticked"
-                            showAmounts -> MilestoneCalculator.formatInrExact(classAmount)
-                            else -> "${holdings.size} holding${if (holdings.size == 1) "" else "s"}"
-                        },
+                        if (showAmounts && groupAmount > 0.0) MilestoneCalculator.formatInrExact(groupAmount)
+                        else "${group.holdings.size} holding${if (group.holdings.size == 1) "" else "s"}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (isExcluded) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                        fontWeight = if (showAmounts && !isExcluded) FontWeight.SemiBold else FontWeight.Normal
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = if (showAmounts && groupAmount > 0.0) FontWeight.SemiBold else FontWeight.Normal
                     )
                 }
-                OutlinedTextField(
-                    value = percentText,
-                    onValueChange = onPercentChange,
-                    modifier = Modifier.width(104.dp),
-                    placeholder = { Text("0") },
-                    suffix = { Text("%") },
-                    singleLine = true,
-                    enabled = !isExcluded,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                PercentField(value = percentText, onValueChange = onPercentChange)
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = if (expanded) "Collapse ${group.label}" else "Expand ${group.label}"
                 )
             }
-            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-            holdings.forEach { holding ->
-                val ticked = isTicked(holding)
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Checkbox(checked = ticked, onCheckedChange = { onTickChange(holding, it) })
-                    Text(
-                        holding.name,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        color = if (ticked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (ticked && showAmounts) {
-                        Text(
-                            MilestoneCalculator.formatInrExact(amountFor(holding)),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
+
+            if (expanded) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                group.holdings.forEach { holding ->
+                    val holdingAmount = holdingAmounts[holding.id.toString()] ?: 0.0
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                holding.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (showAmounts && holdingAmount > 0.0) {
+                                Text(
+                                    MilestoneCalculator.formatInrExact(holdingAmount),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        PercentField(value = holdingPercentText(holding), onValueChange = { onHoldingPercentChange(holding, it) })
                     }
                 }
+                GroupFooter(holdingResult = holdingResult, showAmounts = showAmounts && groupAmount > 0.0)
             }
         }
     }
 }
 
+/** Under an expanded group: how much of it is assigned to holdings, or an error over 100%. */
 @Composable
-private fun AllocationSummaryCard(
-    totalPercent: Double,
-    isOverAllocated: Boolean,
-    allocated: Double,
-    unallocated: Double,
-    hasAmount: Boolean
-) {
+private fun GroupFooter(holdingResult: AllocationResult, showAmounts: Boolean) {
+    val text = when {
+        holdingResult.isOverAllocated ->
+            "Holding %s add up to ${formatPercent(holdingResult.totalPercent)}%. Keep them at 100% or less."
+        holdingResult.totalPercent <= 0.0 -> "Set a % on the holdings you want to buy."
+        showAmounts && holdingResult.unallocatedAmount > 0.0 ->
+            "${formatPercent(holdingResult.totalPercent)}% assigned · ${MilestoneCalculator.formatInrExact(holdingResult.unallocatedAmount)} left to assign"
+        else -> "${formatPercent(holdingResult.totalPercent)}% of this group assigned"
+    }
+    Text(
+        text,
+        modifier = Modifier.padding(top = 4.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = if (holdingResult.isOverAllocated) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun PercentField(value: String, onValueChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.width(96.dp),
+        placeholder = { Text("0") },
+        suffix = { Text("%") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+    )
+}
+
+@Composable
+private fun AllocationSummaryCard(groupResult: AllocationResult, assigned: Double, hasAmount: Boolean) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (isOverAllocated) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
+            containerColor = if (groupResult.isOverAllocated) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.surfaceVariant
         )
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SummaryRow("Total", "${formatPercent(totalPercent)}%", emphasise = true)
+            SummaryRow("Total", "${formatPercent(groupResult.totalPercent)}%", emphasise = true)
             when {
-                isOverAllocated -> Text(
-                    "Percentages add up to more than 100%. Reduce them to see the amounts.",
+                groupResult.isOverAllocated -> Text(
+                    "Group percentages add up to more than 100%. Reduce them to see the amounts.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onErrorContainer
                 )
                 hasAmount -> {
-                    SummaryRow("Allocated", MilestoneCalculator.formatInrExact(allocated))
-                    if (unallocated > 0.0) SummaryRow("Not allocated", MilestoneCalculator.formatInrExact(unallocated))
+                    SummaryRow("To groups", MilestoneCalculator.formatInrExact(groupResult.allocatedAmount))
+                    SummaryRow("Assigned to holdings", MilestoneCalculator.formatInrExact(assigned))
+                    val unassigned = groupResult.allocatedAmount - assigned
+                    if (unassigned > 0.0) SummaryRow("Not yet assigned", MilestoneCalculator.formatInrExact(unassigned))
+                    if (groupResult.unallocatedAmount > 0.0) SummaryRow("Not allocated", MilestoneCalculator.formatInrExact(groupResult.unallocatedAmount))
                 }
                 else -> Text(
                     "Enter an amount to see how much goes where.",
@@ -270,7 +321,7 @@ private fun EmptyAllocateState() {
             )
             Text("No holdings to allocate to", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Text(
-                "Add holdings in the Holdings tab, then come back to split a lump sum across them.",
+                "Add stocks, ETFs or mutual funds in the Holdings tab, then come back to split a lump sum across them.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center

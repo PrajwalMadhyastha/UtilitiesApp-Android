@@ -506,8 +506,10 @@ fun WealthTrackerScreen(
 
                 WealthTab.ALLOCATE -> AllocateTab(
                     holdings = holdings,
-                    savedPercents = viewModel.allocationPercents.collectAsState().value,
-                    onPercentsChange = viewModel::updateAllocationPercents
+                    savedGroupPercents = viewModel.allocationPercents.collectAsState().value,
+                    savedHoldingPercents = viewModel.allocationHoldingPercents.collectAsState().value,
+                    onGroupPercentsChange = viewModel::updateAllocationPercents,
+                    onHoldingPercentsChange = viewModel::updateAllocationHoldingPercents
                 )
             }
         }
