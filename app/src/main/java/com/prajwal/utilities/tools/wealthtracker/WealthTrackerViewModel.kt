@@ -956,7 +956,7 @@ class WealthTrackerViewModel(
 
     fun previewZerodhaImport(uris: List<Uri>, contentResolver: ContentResolver) {
         if (uris.isEmpty()) return
-        _zerodhaImport.value = ZerodhaImportState.Loading
+        _zerodhaImport.value = ZerodhaImportState.Loading("Reading tradebook…")
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val files = mutableListOf<List<TradebookRow>>()
@@ -1005,13 +1005,13 @@ class WealthTrackerViewModel(
 
     fun confirmZerodhaImport(selections: List<ZerodhaImportSelection>) {
         val preview = _zerodhaImport.value as? ZerodhaImportState.Preview ?: return
-        _zerodhaImport.value = ZerodhaImportState.Loading
+        _zerodhaImport.value = ZerodhaImportState.Loading("Importing trades…")
         viewModelScope.launch(Dispatchers.IO) {
             var trades = 0
             var holdingsUpdated = 0
             try {
                 for (selection in selections) {
-                    val plan = preview.plan.holdings.firstOrNull { it.isin == selection.isin } ?: continue
+                    val plan = preview.plan.holdings.firstOrNull { it.holding.id == selection.holdingId } ?: continue
                     val holdingId = plan.holding.id
                     val toInsert = (plan.newTrades + selection.adjustments).map { it.toEntity(holdingId) }
                     repository.applyImportForHolding(
@@ -1050,7 +1050,7 @@ class WealthTrackerViewModel(
 
 sealed class ZerodhaImportState {
     object Idle : ZerodhaImportState()
-    object Loading : ZerodhaImportState()
+    data class Loading(val message: String) : ZerodhaImportState()
     data class Preview(
         val plan: com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookImportPlan,
         val skippedLines: Int,
@@ -1061,7 +1061,7 @@ sealed class ZerodhaImportState {
 }
 
 data class ZerodhaImportSelection(
-    val isin: String,
+    val holdingId: Int,
     val removeOpeningEntry: Boolean,
     val adjustments: List<PlannedTrade>
 )

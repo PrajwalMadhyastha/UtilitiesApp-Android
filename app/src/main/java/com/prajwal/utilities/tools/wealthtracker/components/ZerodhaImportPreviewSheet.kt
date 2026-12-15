@@ -61,9 +61,9 @@ fun ZerodhaImportPreviewSheet(
     onDismiss: () -> Unit
 ) {
     val choices = remember(plan) {
-        mutableStateMapOf<String, RowChoice>().apply {
+        mutableStateMapOf<Int, RowChoice>().apply {
             plan.holdings.forEach { p ->
-                put(p.isin, RowChoice(include = p.newTrades.isNotEmpty(), removeOpeningEntry = p.removeOpeningEntryByDefault))
+                put(p.holding.id, RowChoice(include = p.newTrades.isNotEmpty(), removeOpeningEntry = p.removeOpeningEntryByDefault))
             }
         }
     }
@@ -71,20 +71,20 @@ fun ZerodhaImportPreviewSheet(
     var showUnmatched by remember { mutableStateOf(false) }
 
     adjustmentFor?.let { p ->
-        val choice = choices.getValue(p.isin)
+        val choice = choices.getValue(p.holding.id)
         val missing = p.appUnits - p.projectedUnits(choice.removeOpeningEntry, choice.adjustments)
         BonusSplitDialog(
             holdingName = p.holding.name.ifBlank { p.symbol },
             suggestedUnits = if (missing > 0) missing else 0.0,
             onDismiss = { adjustmentFor = null },
             onAdd = { trade ->
-                choices[p.isin] = choice.copy(adjustments = choice.adjustments + trade, include = true)
+                choices[p.holding.id] = choice.copy(adjustments = choice.adjustments + trade, include = true)
                 adjustmentFor = null
             }
         )
     }
 
-    val selectedCount = plan.holdings.count { choices[it.isin]?.include == true }
+    val selectedCount = plan.holdings.count { choices[it.holding.id]?.include == true }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -125,12 +125,12 @@ fun ZerodhaImportPreviewSheet(
                         )
                     }
                 }
-                items(plan.holdings, key = { it.isin }) { p ->
-                    val choice = choices.getValue(p.isin)
+                items(plan.holdings, key = { it.holding.id }) { p ->
+                    val choice = choices.getValue(p.holding.id)
                     HoldingPlanCard(
                         plan = p,
                         choice = choice,
-                        onChoiceChange = { choices[p.isin] = it },
+                        onChoiceChange = { choices[p.holding.id] = it },
                         onAddAdjustment = { adjustmentFor = p }
                     )
                 }
@@ -172,9 +172,9 @@ fun ZerodhaImportPreviewSheet(
                     onClick = {
                         onConfirm(
                             plan.holdings.mapNotNull { p ->
-                                val c = choices.getValue(p.isin)
+                                val c = choices.getValue(p.holding.id)
                                 if (!c.include) null
-                                else ZerodhaImportSelection(p.isin, c.removeOpeningEntry && p.openingEntry != null, c.adjustments)
+                                else ZerodhaImportSelection(p.holding.id, c.removeOpeningEntry && p.openingEntry != null, c.adjustments)
                             }
                         )
                     }

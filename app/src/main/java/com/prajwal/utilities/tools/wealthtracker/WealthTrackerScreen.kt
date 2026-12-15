@@ -115,7 +115,7 @@ fun WealthTrackerScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(modifier = Modifier.size(24.dp))
                     Spacer(Modifier.width(16.dp))
-                    Text("Reading tradebook…")
+                    Text(state.message)
                 }
             }
         )

@@ -26,7 +26,8 @@ data class PlannedTrade(
 data class HoldingImportPlan(
     val holding: HoldingEntity,
     val symbol: String,
-    val isin: String,
+    /** Usually one; more when a face-value split gave the same symbol a new ISIN. */
+    val isins: List<String>,
     /** Trades not yet in the app. */
     val newTrades: List<PlannedTrade>,
     /** Tradebook trades skipped because the app already has them. */
@@ -80,7 +81,9 @@ object TradebookImportPlanner {
                     val units = fills.sumOf { it.quantity }
                     val cost = fills.sumOf { it.quantity * it.price }
                     PlannedTrade(
-                        dateMillis = key.first,
+                        // Same-day buys and sells share a date; nudge sells 1 ms later so the
+                        // ledger (sorted by time) always applies the day's buys first.
+                        dateMillis = key.first + if (key.second == TransactionType.SELL) 1 else 0,
                         type = key.second,
                         units = units,
                         pricePerUnit = if (units > 0) cost / units else 0.0
@@ -99,16 +102,23 @@ object TradebookImportPlanner {
         val symbolByIsin = rows.associate { it.isin to it.symbol }
         val tradesByIsin = aggregate(rows)
 
-        val plans = mutableListOf<HoldingImportPlan>()
+        // Resolve each ISIN to a holding first, then plan per holding: a face-value split gives
+        // a stock a new ISIN under the same symbol, and both ISINs must land in one plan.
+        val byHolding = linkedMapOf<Int, MutableList<String>>()
         val unmatched = mutableListOf<UnmatchedInstrument>()
-
         for ((isin, trades) in tradesByIsin) {
-            val symbol = symbolByIsin.getValue(isin)
-            val holding = findHolding(holdings, symbol, isin, isinToSchemeCode)
+            val holding = findHolding(holdings, symbolByIsin.getValue(isin), isin, isinToSchemeCode)
             if (holding == null) {
-                unmatched += UnmatchedInstrument(symbol, isin, trades.size)
-                continue
+                unmatched += UnmatchedInstrument(symbolByIsin.getValue(isin), isin, trades.size)
+            } else {
+                byHolding.getOrPut(holding.id) { mutableListOf() } += isin
             }
+        }
+
+        val plans = mutableListOf<HoldingImportPlan>()
+        for ((holdingId, isins) in byHolding) {
+            val holding = holdings.first { it.id == holdingId }
+            val trades = isins.flatMap { tradesByIsin.getValue(it) }.sortedBy { it.dateMillis }
 
             val existing = existingTxs[holding.id].orEmpty().sortedBy { it.timestamp }
             val unconsumed = existing.toMutableList()
@@ -134,8 +144,8 @@ object TradebookImportPlanner {
 
             plans += HoldingImportPlan(
                 holding = holding,
-                symbol = symbol,
-                isin = isin,
+                symbol = symbolByIsin.getValue(isins.first()),
+                isins = isins,
                 newTrades = newTrades,
                 duplicateTradesSkipped = duplicates,
                 existingTransactions = existing,

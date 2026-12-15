@@ -173,4 +173,44 @@ class TradebookImportPlannerTest {
         val bonus = PlannedTrade(may9, TransactionType.BUY, 10.0, 0.0)
         assertEquals(20.0, plan.projectedUnits(removeOpeningEntry = true, adjustments = listOf(bonus)), 1e-9)
     }
+
+    @Test
+    fun faceValueSplitWithNewIsinBecomesOnePlanForTheHolding() {
+        // 10 bought on the old ISIN, 1:5 split (new ISIN, same symbol), 5 more bought on the new ISIN.
+        // The app holds 55. The tradebook nets 15, so a single +40 bonus/split fixes it.
+        val holding = stock(1, "ACME", 55.0)
+        val seeded = tx(10, 1, istMidnight(2026, 6, 1), 55.0, 20.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE_OLD", apr2, "BUY", 10.0, 500.0),
+                row("ACME", "INE_NEW", may9, "BUY", 5.0, 110.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(seeded)), emptyMap()
+        )
+
+        val p = plan.holdings.single()
+        assertEquals(listOf("INE_OLD", "INE_NEW"), p.isins)
+        assertEquals(2, p.newTrades.size)
+        assertEquals(15.0, p.projectedUnits(removeOpeningEntry = true), 1e-9)
+        val split = PlannedTrade(istMidnight(2025, 4, 20), TransactionType.BUY, 40.0, 0.0)
+        assertEquals(55.0, p.projectedUnits(removeOpeningEntry = true, adjustments = listOf(split)), 1e-9)
+    }
+
+    @Test
+    fun sameDayBuyIsAppliedBeforeSell() {
+        // Bought 10 and sold 4 on the holding's first day: 6 must remain whatever the input order.
+        val holding = stock(1, "ACME", 6.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "SELL", 4.0, 110.0),
+                row("ACME", "INE1", apr2, "BUY", 10.0, 100.0)
+            )),
+            listOf(holding), emptyMap(), emptyMap()
+        ).holdings.single()
+
+        val sell = plan.newTrades.single { it.type == TransactionType.SELL }
+        val buy = plan.newTrades.single { it.type == TransactionType.BUY }
+        assertTrue(sell.dateMillis > buy.dateMillis)
+        assertEquals(6.0, plan.projectedUnits(removeOpeningEntry = false), 1e-9)
+    }
 }
