@@ -32,6 +32,8 @@ class WealthPreferences(val context: Context) {
         val LAST_AUTO_SYNC_TIMESTAMP = androidx.datastore.preferences.core.longPreferencesKey("last_auto_sync_timestamp")
         val HIDE_VALUES = booleanPreferencesKey("hide_values")
         val STEPUP_MONTH = androidx.datastore.preferences.core.intPreferencesKey("stepup_month")
+        /** Lump-sum allocator percentages per asset class, encoded by [LumpsumAllocator.encodePercents]. */
+        val ALLOCATION_PERCENTS = stringPreferencesKey("allocation_percents")
 
         // Defaults
         const val DEFAULT_MONTHLY_INVESTMENT = 10000.0   // ₹10,000/month
@@ -83,6 +85,9 @@ class WealthPreferences(val context: Context) {
     val lastAutoSyncTimestamp: Flow<Long> = context.wealthDataStore.data
         .map { it[LAST_AUTO_SYNC_TIMESTAMP] ?: 0L }
 
+    val allocationPercents: Flow<Map<String, Double>> = context.wealthDataStore.data
+        .map { LumpsumAllocator.decodePercents(it[ALLOCATION_PERCENTS]) }
+
     suspend fun updateMonthlyInvestment(amount: Double) {
         context.wealthDataStore.edit { it[MONTHLY_INVESTMENT] = amount }
     }
@@ -129,5 +134,9 @@ class WealthPreferences(val context: Context) {
 
     suspend fun updateHideValues(hide: Boolean) {
         context.wealthDataStore.edit { it[HIDE_VALUES] = hide }
+    }
+
+    suspend fun updateAllocationPercents(percents: Map<String, Double>) {
+        context.wealthDataStore.edit { it[ALLOCATION_PERCENTS] = LumpsumAllocator.encodePercents(percents) }
     }
 }

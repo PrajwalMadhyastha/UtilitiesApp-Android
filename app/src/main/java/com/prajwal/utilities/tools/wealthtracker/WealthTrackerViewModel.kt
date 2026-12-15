@@ -842,6 +842,15 @@ class WealthTrackerViewModel(
         viewModelScope.launch { prefs.updateExpectedReturn(percent) }
     }
 
+    /** Saved lump-sum allocator percentages, keyed by asset class. */
+    val allocationPercents: StateFlow<Map<String, Double>> = prefs.allocationPercents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    /** Persist the lump-sum allocator percentages. */
+    fun updateAllocationPercents(percents: Map<String, Double>) {
+        viewModelScope.launch { prefs.updateAllocationPercents(percents) }
+    }
+
     fun exportData(uri: Uri, contentResolver: ContentResolver, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             try {

@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Wallet
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +24,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import kotlinx.coroutines.launch
+import com.prajwal.utilities.tools.wealthtracker.tabs.AllocateTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.HoldingsTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.MilestonesTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.PortfolioTab
@@ -38,7 +40,8 @@ private enum class WealthTab(val label: String, val icon: ImageVector) {
     PORTFOLIO("Portfolio", Icons.Default.Wallet),
     HOLDINGS("Holdings", Icons.Default.List),
     MILESTONES("Milestones", Icons.Default.EmojiEvents),
-    REPORTS("Reports", Icons.Default.BarChart)
+    REPORTS("Reports", Icons.Default.BarChart),
+    ALLOCATE("Allocate", Icons.Default.PieChart)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -499,6 +502,12 @@ fun WealthTrackerScreen(
                     onStepupChange = viewModel::updateAnnualStepup,
                     onStepupMonthChange = viewModel::updateStepupMonth,
                     onReturnChange = viewModel::updateExpectedReturn
+                )
+
+                WealthTab.ALLOCATE -> AllocateTab(
+                    holdings = holdings,
+                    savedPercents = viewModel.allocationPercents.collectAsState().value,
+                    onPercentsChange = viewModel::updateAllocationPercents
                 )
             }
         }
