@@ -64,13 +64,15 @@ data class HoldingImportPlan(
         abs(projectedUnits(replaceExisting, adjustments) - appUnits) < UNITS_MATCH_TOLERANCE
 
     /**
-     * Starts selected when there's something to do and either nothing in the app is replaced (an
-     * incremental import: the new trades are simply added) or the result lines up with the app's
-     * units. Otherwise the owner checks it and opts in.
+     * Starts selected when there's something to do and either the result lines up with the app's
+     * units, or it's an incremental import: the app already has entries for the holding, none are
+     * replaced, and the new trades are simply added on top. A holding with units but no entries
+     * yet (not seeded) isn't incremental: the file alone would set its units. Otherwise the owner
+     * checks it and opts in.
      */
     val includeByDefault: Boolean
-        get() = (newTrades.isNotEmpty() && entriesToReplace.isEmpty()) ||
-            (entriesToReplace.isNotEmpty() && unitsMatch(replaceExisting = true))
+        get() = (newTrades.isNotEmpty() || entriesToReplace.isNotEmpty()) &&
+            (unitsMatch(replaceExisting = true) || (entriesToReplace.isEmpty() && existingTransactions.isNotEmpty()))
 
     /**
      * Every tradebook trade is already in the app, yet the app holds more units than the tradebook

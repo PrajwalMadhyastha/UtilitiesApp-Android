@@ -482,4 +482,33 @@ class TradebookImportPlannerTest {
         assertEquals(12.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("replacing app entries and the units differ: owner checks first", plan.includeByDefault)
     }
+
+    @Test
+    fun holdingWithUnitsButNoEntriesYetIsNotPreTicked() {
+        // 15 units in the app, but the background job hasn't created its entries yet;
+        // the file only has a 5-unit buy, so importing it would set the units to 5.
+        val holding = stock(1, "ACME", 15.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", may9, "BUY", 5.0, 120.0))),
+            listOf(holding), emptyMap(), emptyMap()
+        ).holdings.single()
+
+        assertEquals(5.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("units would drop from 15 to 5: owner checks first", plan.includeByDefault)
+    }
+
+    @Test
+    fun holdingWithNoEntriesIsPreTickedWhenTheFileAccountsForItsUnits() {
+        val holding = stock(1, "ACME", 15.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
+            )),
+            listOf(holding), emptyMap(), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.unitsMatch(replaceExisting = true))
+        assertTrue(plan.includeByDefault)
+    }
 }

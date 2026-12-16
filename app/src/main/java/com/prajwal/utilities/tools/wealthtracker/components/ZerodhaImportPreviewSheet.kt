@@ -369,7 +369,8 @@ private fun HoldingPlanCard(
                 }
             }
 
-            if (mismatch && projected < plan.appUnits && hasWork) {
+            // A likely double import is fixed by replacing the extra entries, not by a bonus/split.
+            if (mismatch && projected < plan.appUnits && hasWork && !likelyDoubled) {
                 TextButton(onClick = onAddAdjustment) { Text("Add bonus/split") }
             }
         }
