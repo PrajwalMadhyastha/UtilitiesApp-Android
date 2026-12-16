@@ -58,6 +58,15 @@ data class HoldingImportPlan(
     val includeByDefault: Boolean
         get() = (newTrades.isNotEmpty() || entriesToReplace.isNotEmpty()) && unitsMatch(replaceExisting = true)
 
+    /**
+     * Every tradebook trade is already in the app, yet the app holds more units than the tradebook
+     * once the extra entries go: the extras are most likely an earlier double import, so the fix is
+     * to replace them, not to top up with a bonus/split.
+     */
+    fun mayBeDoubleImported(replaceExisting: Boolean, adjustments: List<PlannedTrade> = emptyList()): Boolean =
+        replaceExisting && newTrades.isEmpty() && duplicateTradesSkipped > 0 && entriesToReplace.isNotEmpty() &&
+            projectedUnits(replaceExisting, adjustments) < appUnits - UNITS_MATCH_TOLERANCE
+
     private companion object {
         const val UNITS_MATCH_TOLERANCE = 0.001
     }

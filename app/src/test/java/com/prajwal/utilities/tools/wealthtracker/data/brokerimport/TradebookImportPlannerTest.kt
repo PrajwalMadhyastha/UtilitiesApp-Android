@@ -176,6 +176,7 @@ class TradebookImportPlannerTest {
         assertEquals(listOf(seeded), plan.entriesToReplace)
         assertEquals(10.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("units differ after replacing, so start unticked", plan.includeByDefault)
+        assertFalse("new trades to add: a missing bonus, not a double import", plan.mayBeDoubleImported(replaceExisting = true))
         val bonus = PlannedTrade(may9, TransactionType.BUY, 10.0, 0.0)
         assertEquals(20.0, plan.projectedUnits(replaceExisting = true, adjustments = listOf(bonus)), 1e-9)
         assertTrue(plan.unitsMatch(replaceExisting = true, adjustments = listOf(bonus)))
@@ -344,5 +345,8 @@ class TradebookImportPlannerTest {
         assertTrue(plan.newTrades.isEmpty())
         assertEquals(listOf(seeded, topUp), plan.entriesToReplace)
         assertEquals(15.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("app units are the doubled figure, so the row starts unticked", plan.includeByDefault)
+        assertTrue(plan.mayBeDoubleImported(replaceExisting = true))
+        assertFalse("keeping the extra entries leaves it doubled, not a cleanup", plan.mayBeDoubleImported(replaceExisting = false))
     }
 }

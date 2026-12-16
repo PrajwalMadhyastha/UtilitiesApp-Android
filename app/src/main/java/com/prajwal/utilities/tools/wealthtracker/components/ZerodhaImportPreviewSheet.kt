@@ -39,6 +39,17 @@ private data class RowChoice(
 
 private const val UNITS_EPSILON = 0.001
 
+/**
+ * A change that breaks a selected row's units match also unselects it, so the import never
+ * silently doubles (or under-counts) a holding that was selected while it lined up.
+ */
+private fun HoldingImportPlan.guarded(old: RowChoice, new: RowChoice): RowChoice {
+    val broke = old.include &&
+        unitsMatch(old.replaceExisting, old.adjustments) &&
+        !unitsMatch(new.replaceExisting, new.adjustments)
+    return if (broke) new.copy(include = false) else new
+}
+
 private fun fmtUnits(units: Double): String =
     if (abs(units - Math.rint(units)) < 1e-9) "%.0f".format(Locale.US, units)
     else "%.3f".format(Locale.US, units).trimEnd('0').trimEnd('.')
@@ -76,7 +87,8 @@ fun ZerodhaImportPreviewSheet(
         val missing = p.appUnits - p.projectedUnits(choice.replaceExisting, choice.adjustments)
         BonusSplitDialog(
             holdingName = p.holding.name.ifBlank { p.symbol },
-            suggestedUnits = if (missing > 0) missing else 0.0,
+            // A likely double import needs its extra entries replaced, not topping up: don't suggest units.
+            suggestedUnits = if (missing > 0 && !p.mayBeDoubleImported(choice.replaceExisting, choice.adjustments)) missing else 0.0,
             onDismiss = { adjustmentFor = null },
             onAdd = { trade ->
                 val adjustments = choice.adjustments + trade
@@ -214,6 +226,7 @@ private fun HoldingPlanCard(
     val hasWork = hasNew || plan.entriesToReplace.isNotEmpty() || choice.adjustments.isNotEmpty()
     val projected = plan.projectedUnits(choice.replaceExisting, choice.adjustments)
     val mismatch = abs(projected - plan.appUnits) > UNITS_EPSILON
+    val likelyDoubled = plan.mayBeDoubleImported(choice.replaceExisting, choice.adjustments)
     val buyAmount = plan.newTrades.filter { it.type == TransactionType.BUY }.sumOf { it.units * it.pricePerUnit }
 
     Card(
@@ -265,7 +278,13 @@ private fun HoldingPlanCard(
 
             if (mismatch && !choice.include && hasWork) {
                 Text(
-                    "Not selected because the units differ. Check them, add a bonus/split, or tick to import anyway.",
+                    if (likelyDoubled) {
+                        "Not selected because the units differ. Every tradebook trade is already in the app, so the extra " +
+                            "${fmtUnits(plan.appUnits - projected)} units are probably from an earlier double import. " +
+                            "Tick to replace the entries below and clean it up."
+                    } else {
+                        "Not selected because the units differ. Check them, add a bonus/split, or tick to import anyway."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 12.dp, top = 2.dp)
@@ -276,7 +295,7 @@ private fun HoldingPlanCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = choice.replaceExisting,
-                        onCheckedChange = { onChoiceChange(choice.copy(replaceExisting = it)) }
+                        onCheckedChange = { onChoiceChange(plan.guarded(choice, choice.copy(replaceExisting = it))) }
                     )
                     Text(
                         "Replace ${plan.entriesToReplace.size} app entr${if (plan.entriesToReplace.size == 1) "y" else "ies"} with tradebook history",
@@ -301,7 +320,7 @@ private fun HoldingPlanCard(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(onClick = {
-                        onChoiceChange(choice.copy(adjustments = choice.adjustments.filterIndexed { i, _ -> i != index }))
+                        onChoiceChange(plan.guarded(choice, choice.copy(adjustments = choice.adjustments.filterIndexed { i, _ -> i != index })))
                     }) { Text("Remove") }
                 }
             }
