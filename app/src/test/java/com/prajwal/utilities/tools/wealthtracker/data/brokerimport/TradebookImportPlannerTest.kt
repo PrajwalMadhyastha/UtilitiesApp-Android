@@ -104,7 +104,7 @@ class TradebookImportPlannerTest {
     }
 
     @Test
-    fun syntheticOpeningEntryIsDetectedAndPreTickedWhenItIsTheOnlyEntry() {
+    fun loneSeededEntryIsReplaced() {
         val holding = stock(1, "ACME", 20.0)
         val seeded = tx(10, 1, istMidnight(2026, 6, 1) + 5 * hour, 20.0, 100.0)
         val plan = TradebookImportPlanner.plan(
@@ -115,25 +115,30 @@ class TradebookImportPlannerTest {
             listOf(holding), mapOf(1 to listOf(seeded)), emptyMap()
         ).holdings.single()
 
-        assertEquals(seeded, plan.openingEntry)
-        assertTrue(plan.removeOpeningEntryByDefault)
+        assertEquals(listOf(seeded), plan.entriesToReplace)
+        assertTrue(plan.includeByDefault)
         assertEquals(2, plan.newTrades.size)
-        assertEquals(20.0, plan.projectedUnits(removeOpeningEntry = true), 1e-9)
-        assertEquals(40.0, plan.projectedUnits(removeOpeningEntry = false), 1e-9)
+        assertEquals(20.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertEquals(40.0, plan.projectedUnits(replaceExisting = false), 1e-9)
     }
 
     @Test
-    fun openingEntryIsNotPreTickedWhenOtherRealEntriesExist() {
-        val holding = stock(1, "ACME", 20.0)
+    fun handEnteredEntriesOnOtherDaysAreReplacedToo() {
+        // The owner logged a Zerodha buy by hand on the wrong day: the tradebook date wins.
+        val holding = stock(1, "ACME", 25.0)
         val seeded = tx(10, 1, istMidnight(2026, 1, 1), 20.0, 100.0)
         val handEntered = tx(11, 1, istMidnight(2026, 3, 1), 5.0, 120.0)
         val plan = TradebookImportPlanner.plan(
-            listOf(listOf(row("ACME", "INE1", apr2, "BUY", 20.0, 90.0))),
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 20.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 5.0, 118.0)
+            )),
             listOf(holding), mapOf(1 to listOf(seeded, handEntered)), emptyMap()
         ).holdings.single()
 
-        assertNotNull(plan.openingEntry)
-        assertFalse(plan.removeOpeningEntryByDefault)
+        assertEquals(listOf(seeded, handEntered), plan.entriesToReplace)
+        assertEquals(25.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
     }
 
     @Test
@@ -154,7 +159,8 @@ class TradebookImportPlannerTest {
 
         assertTrue(plan.newTrades.isEmpty())
         assertEquals(2, plan.duplicateTradesSkipped)
-        assertNull("nothing new, so nothing to replace", plan.openingEntry)
+        assertTrue("everything matched, so nothing to replace", plan.entriesToReplace.isEmpty())
+        assertFalse("up to date, nothing to do", plan.includeByDefault)
     }
 
     @Test
@@ -167,11 +173,12 @@ class TradebookImportPlannerTest {
             listOf(holding), mapOf(1 to listOf(seeded)), emptyMap()
         ).holdings.single()
 
-        // The seeded entry has 20 units == unitsHeld, so it is still the opening-entry candidate
-        assertEquals(seeded, plan.openingEntry)
-        assertEquals(10.0, plan.projectedUnits(removeOpeningEntry = true), 1e-9)
+        assertEquals(listOf(seeded), plan.entriesToReplace)
+        assertEquals(10.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("units differ after replacing, so start unticked", plan.includeByDefault)
         val bonus = PlannedTrade(may9, TransactionType.BUY, 10.0, 0.0)
-        assertEquals(20.0, plan.projectedUnits(removeOpeningEntry = true, adjustments = listOf(bonus)), 1e-9)
+        assertEquals(20.0, plan.projectedUnits(replaceExisting = true, adjustments = listOf(bonus)), 1e-9)
+        assertTrue(plan.unitsMatch(replaceExisting = true, adjustments = listOf(bonus)))
     }
 
     @Test
@@ -191,9 +198,9 @@ class TradebookImportPlannerTest {
         val p = plan.holdings.single()
         assertEquals(listOf("INE_OLD", "INE_NEW"), p.isins)
         assertEquals(2, p.newTrades.size)
-        assertEquals(15.0, p.projectedUnits(removeOpeningEntry = true), 1e-9)
+        assertEquals(15.0, p.projectedUnits(replaceExisting = true), 1e-9)
         val split = PlannedTrade(istMidnight(2025, 4, 20), TransactionType.BUY, 40.0, 0.0)
-        assertEquals(55.0, p.projectedUnits(removeOpeningEntry = true, adjustments = listOf(split)), 1e-9)
+        assertEquals(55.0, p.projectedUnits(replaceExisting = true, adjustments = listOf(split)), 1e-9)
     }
 
     @Test
@@ -211,7 +218,7 @@ class TradebookImportPlannerTest {
         val sell = plan.newTrades.single { it.type == TransactionType.SELL }
         val buy = plan.newTrades.single { it.type == TransactionType.BUY }
         assertTrue(sell.dateMillis > buy.dateMillis)
-        assertEquals(6.0, plan.projectedUnits(removeOpeningEntry = false), 1e-9)
+        assertEquals(6.0, plan.projectedUnits(replaceExisting = false), 1e-9)
     }
 
     @Test
@@ -260,5 +267,82 @@ class TradebookImportPlannerTest {
 
         assertEquals(1, plan.newTrades.size)
         assertEquals(0, plan.duplicateTradesSkipped)
+    }
+
+    // ---- Regression: wealth-zerodha-import-doubles ----
+    // Holdings the owner had changed in the app (top-up / sell) came out doubled: only a lone
+    // seeded BUY equal to the current units was ever offered for removal.
+
+    @Test
+    fun seededBuyPlusInAppTopUpIsReplacedNotDoubled() {
+        val holding = stock(1, "ACME", 15.0)
+        val seeded = tx(1, 1, istMidnight(2026, 1, 10) + 14 * hour, 10.0, 100.0)
+        val topUp = tx(2, 1, istMidnight(2026, 3, 3) + 19 * hour, 5.0, 100.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(seeded, topUp)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(seeded, topUp), plan.entriesToReplace)
+        assertEquals(15.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
+    }
+
+    @Test
+    fun seededBuyPlusInAppSellIsReplacedNotDoubled() {
+        val holding = stock(1, "ACME", 15.0)
+        val seeded = tx(1, 1, istMidnight(2025, 11, 1) + 9 * hour, 20.0, 100.0)
+        val sell = tx(2, 1, istMidnight(2026, 2, 1) + 9 * hour, 5.0, 130.0, TransactionType.SELL)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 20.0, 90.0),
+                row("ACME", "INE1", istMidnight(2025, 12, 15), "SELL", 5.0, 125.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(seeded, sell)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(seeded, sell), plan.entriesToReplace)
+        assertEquals(15.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
+    }
+
+    @Test
+    fun bonusSplitEntriesAreKeptWhenReplacing() {
+        // 10 bought, then a 1:1 bonus the owner already recorded as a ₹0 BUY → 20 units.
+        val holding = stock(1, "ACME", 20.0)
+        val seeded = tx(1, 1, istMidnight(2026, 1, 1), 10.0, 100.0)
+        val bonus = tx(2, 1, istMidnight(2026, 2, 1), 10.0, 0.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", apr2, "BUY", 10.0, 90.0))),
+            listOf(holding), mapOf(1 to listOf(seeded, bonus)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(seeded), plan.entriesToReplace)
+        assertEquals(20.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
+    }
+
+    @Test
+    fun alreadyDoubledHoldingIsCleanedUpOnReimport() {
+        // State left by the bug: old app entries + the imported tradebook trades (30 units).
+        val holding = stock(1, "ACME", 30.0)
+        val seeded = tx(1, 1, istMidnight(2026, 1, 10) + 14 * hour, 10.0, 100.0)
+        val topUp = tx(2, 1, istMidnight(2026, 3, 3) + 19 * hour, 5.0, 100.0)
+        val importedA = tx(3, 1, apr2, 10.0, 90.0)
+        val importedB = tx(4, 1, may9, 5.0, 120.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(seeded, topUp, importedA, importedB)), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.newTrades.isEmpty())
+        assertEquals(listOf(seeded, topUp), plan.entriesToReplace)
+        assertEquals(15.0, plan.projectedUnits(replaceExisting = true), 1e-9)
     }
 }

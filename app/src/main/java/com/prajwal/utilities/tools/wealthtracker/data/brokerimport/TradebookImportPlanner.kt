@@ -33,17 +33,33 @@ data class HoldingImportPlan(
     /** Tradebook trades skipped because the app already has them. */
     val duplicateTradesSkipped: Int,
     val existingTransactions: List<TransactionEntity>,
-    /** The synthetic "Day Zero" BUY candidate, if any. */
-    val openingEntry: TransactionEntity?,
-    val removeOpeningEntryByDefault: Boolean
+    /**
+     * The app's own entries that the tradebook doesn't account for: the seeded "Day Zero" BUY,
+     * in-app top-ups and sells, hand entries on other dates. For a Zerodha holding the tradebook
+     * is the full history, so these are replaced by it. Bonus/split (₹0 BUY) entries are never
+     * listed here: the tradebook doesn't contain them.
+     */
+    val entriesToReplace: List<TransactionEntity>
 ) {
     val appUnits: Double get() = holding.unitsHeld
 
     /** Units the holding will have after the import, for the given choices. */
-    fun projectedUnits(removeOpeningEntry: Boolean, adjustments: List<PlannedTrade> = emptyList()): Double {
-        val kept = existingTransactions.filter { !(removeOpeningEntry && it == openingEntry) }
+    fun projectedUnits(replaceExisting: Boolean, adjustments: List<PlannedTrade> = emptyList()): Double {
+        val replaced = if (replaceExisting) entriesToReplace.toSet() else emptySet()
+        val kept = existingTransactions.filter { it !in replaced }
         val added = (newTrades + adjustments).map { it.toEntity(holding.id) }
         return TransactionLedger.recalculate(kept + added).units
+    }
+
+    fun unitsMatch(replaceExisting: Boolean, adjustments: List<PlannedTrade> = emptyList()): Boolean =
+        abs(projectedUnits(replaceExisting, adjustments) - appUnits) < UNITS_MATCH_TOLERANCE
+
+    /** Something to do, and the result lines up with the app; otherwise the owner opts in. */
+    val includeByDefault: Boolean
+        get() = (newTrades.isNotEmpty() || entriesToReplace.isNotEmpty()) && unitsMatch(replaceExisting = true)
+
+    private companion object {
+        const val UNITS_MATCH_TOLERANCE = 0.001
     }
 }
 
@@ -158,9 +174,7 @@ object TradebookImportPlanner {
                 }
             }
 
-            val openingEntry = unconsumed
-                .firstOrNull { it.type == TransactionType.BUY }
-                ?.takeIf { newTrades.isNotEmpty() && abs(it.units - holding.unitsHeld) < UNITS_TOLERANCE }
+            val entriesToReplace = unconsumed.filterNot { TransactionLedger.isBonusOrSplit(it) }
 
             plans += HoldingImportPlan(
                 holding = holding,
@@ -169,8 +183,7 @@ object TradebookImportPlanner {
                 newTrades = newTrades,
                 duplicateTradesSkipped = duplicates,
                 existingTransactions = existing,
-                openingEntry = openingEntry,
-                removeOpeningEntryByDefault = openingEntry != null && existing.size == 1
+                entriesToReplace = entriesToReplace
             )
         }
 

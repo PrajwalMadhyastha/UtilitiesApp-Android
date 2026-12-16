@@ -64,9 +64,9 @@ class WealthRepository(
 
     suspend fun applyImportForHolding(
         holdingId: Int,
-        removeTransaction: com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity?,
+        removeTransactions: List<com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity>,
         newTransactions: List<com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity>
-    ) = holdingsDao.applyImportForHolding(holdingId, removeTransaction, newTransactions)
+    ) = holdingsDao.applyImportForHolding(holdingId, removeTransactions, newTransactions)
 
     fun getAllTransactions(): Flow<List<com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity>> =
         holdingsDao.getAllTransactions()

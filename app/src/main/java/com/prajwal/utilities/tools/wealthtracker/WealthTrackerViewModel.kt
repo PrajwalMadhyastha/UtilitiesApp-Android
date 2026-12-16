@@ -38,6 +38,7 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.HoldingImportPlan
 import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.PlannedTrade
 import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFormatException
 import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookImportPlanner
@@ -1016,7 +1017,7 @@ class WealthTrackerViewModel(
                     val toInsert = (plan.newTrades + selection.adjustments).map { it.toEntity(holdingId) }
                     repository.applyImportForHolding(
                         holdingId = holdingId,
-                        removeTransaction = if (selection.removeOpeningEntry) plan.openingEntry else null,
+                        removeTransactions = if (selection.replaceExisting) plan.entriesToReplace else emptyList(),
                         newTransactions = toInsert
                     )
                     trades += toInsert.size
@@ -1062,6 +1063,7 @@ sealed class ZerodhaImportState {
 
 data class ZerodhaImportSelection(
     val holdingId: Int,
-    val removeOpeningEntry: Boolean,
+    /** Replace the app's own entries ([HoldingImportPlan.entriesToReplace]) with the tradebook history. */
+    val replaceExisting: Boolean,
     val adjustments: List<PlannedTrade>
 )

@@ -33,7 +33,7 @@ import kotlin.math.abs
 
 private data class RowChoice(
     val include: Boolean,
-    val removeOpeningEntry: Boolean,
+    val replaceExisting: Boolean,
     val adjustments: List<PlannedTrade> = emptyList()
 )
 
@@ -63,7 +63,8 @@ fun ZerodhaImportPreviewSheet(
     val choices = remember(plan) {
         mutableStateMapOf<Int, RowChoice>().apply {
             plan.holdings.forEach { p ->
-                put(p.holding.id, RowChoice(include = p.newTrades.isNotEmpty(), removeOpeningEntry = p.removeOpeningEntryByDefault))
+                // Units that still differ after replacing start unticked: the owner checks them first.
+                put(p.holding.id, RowChoice(include = p.includeByDefault, replaceExisting = p.entriesToReplace.isNotEmpty()))
             }
         }
     }
@@ -72,13 +73,17 @@ fun ZerodhaImportPreviewSheet(
 
     adjustmentFor?.let { p ->
         val choice = choices.getValue(p.holding.id)
-        val missing = p.appUnits - p.projectedUnits(choice.removeOpeningEntry, choice.adjustments)
+        val missing = p.appUnits - p.projectedUnits(choice.replaceExisting, choice.adjustments)
         BonusSplitDialog(
             holdingName = p.holding.name.ifBlank { p.symbol },
             suggestedUnits = if (missing > 0) missing else 0.0,
             onDismiss = { adjustmentFor = null },
             onAdd = { trade ->
-                choices[p.holding.id] = choice.copy(adjustments = choice.adjustments + trade, include = true)
+                val adjustments = choice.adjustments + trade
+                choices[p.holding.id] = choice.copy(
+                    adjustments = adjustments,
+                    include = choice.include || p.unitsMatch(choice.replaceExisting, adjustments)
+                )
                 adjustmentFor = null
             }
         )
@@ -178,7 +183,7 @@ fun ZerodhaImportPreviewSheet(
                             plan.holdings.mapNotNull { p ->
                                 val c = choices.getValue(p.holding.id)
                                 if (!c.include) null
-                                else ZerodhaImportSelection(p.holding.id, c.removeOpeningEntry && p.openingEntry != null, c.adjustments)
+                                else ZerodhaImportSelection(p.holding.id, c.replaceExisting && p.entriesToReplace.isNotEmpty(), c.adjustments)
                             }
                         )
                     }
@@ -206,7 +211,8 @@ private fun HoldingPlanCard(
 ) {
     val dateFmt = remember { istDateFormat("dd MMM yy") }
     val hasNew = plan.newTrades.isNotEmpty()
-    val projected = plan.projectedUnits(choice.removeOpeningEntry, choice.adjustments)
+    val hasWork = hasNew || plan.entriesToReplace.isNotEmpty() || choice.adjustments.isNotEmpty()
+    val projected = plan.projectedUnits(choice.replaceExisting, choice.adjustments)
     val mismatch = abs(projected - plan.appUnits) > UNITS_EPSILON
     val buyAmount = plan.newTrades.filter { it.type == TransactionType.BUY }.sumOf { it.units * it.pricePerUnit }
 
@@ -218,7 +224,7 @@ private fun HoldingPlanCard(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Checkbox(
                     checked = choice.include,
-                    enabled = hasNew || choice.adjustments.isNotEmpty(),
+                    enabled = hasWork,
                     onCheckedChange = { onChoiceChange(choice.copy(include = it)) }
                 )
                 Column(Modifier.weight(1f)) {
@@ -231,7 +237,7 @@ private fun HoldingPlanCard(
                         val first = dateFmt.format(Date(plan.newTrades.first().dateMillis))
                         val last = dateFmt.format(Date(plan.newTrades.last().dateMillis))
                         "${plan.newTrades.size} new trade(s), $first – $last · bought ${MilestoneCalculator.formatInr(buyAmount)}"
-                    } else "Up to date"
+                    } else if (hasWork) "No new trades" else "Up to date"
                     Text(summary, style = MaterialTheme.typography.bodySmall)
                     if (plan.duplicateTradesSkipped > 0) {
                         Text(
@@ -243,7 +249,7 @@ private fun HoldingPlanCard(
                 }
             }
 
-            if (hasNew || choice.adjustments.isNotEmpty()) {
+            if (hasWork) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 12.dp, top = 4.dp)) {
                     if (mismatch) {
                         Icon(Icons.Default.Warning, contentDescription = "Units differ", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
@@ -257,18 +263,33 @@ private fun HoldingPlanCard(
                 }
             }
 
-            plan.openingEntry?.let { opening ->
-                if (hasNew) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = choice.removeOpeningEntry,
-                            onCheckedChange = { onChoiceChange(choice.copy(removeOpeningEntry = it)) }
-                        )
-                        Text(
-                            "Remove opening entry: ${fmtUnits(opening.units)} units on ${dateFmt.format(Date(opening.timestamp))}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
+            if (mismatch && !choice.include && hasWork) {
+                Text(
+                    "Not selected because the units differ. Check them, add a bonus/split, or tick to import anyway.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, top = 2.dp)
+                )
+            }
+
+            if (plan.entriesToReplace.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = choice.replaceExisting,
+                        onCheckedChange = { onChoiceChange(choice.copy(replaceExisting = it)) }
+                    )
+                    Text(
+                        "Replace ${plan.entriesToReplace.size} app entr${if (plan.entriesToReplace.size == 1) "y" else "ies"} with tradebook history",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                plan.entriesToReplace.forEach { tx ->
+                    Text(
+                        "${dateFmt.format(Date(tx.timestamp))} · ${tx.type} · ${fmtUnits(tx.units)} units",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 48.dp)
+                    )
                 }
             }
 
@@ -285,7 +306,7 @@ private fun HoldingPlanCard(
                 }
             }
 
-            if (mismatch && projected < plan.appUnits && (hasNew || choice.adjustments.isNotEmpty())) {
+            if (mismatch && projected < plan.appUnits && hasWork) {
                 TextButton(onClick = onAddAdjustment) { Text("Add bonus/split") }
             }
         }

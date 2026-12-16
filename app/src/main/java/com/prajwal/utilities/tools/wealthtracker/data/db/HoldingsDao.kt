@@ -67,17 +67,17 @@ interface HoldingsDao {
     suspend fun deleteDividendEventsForSymbol(symbol: String)
 
     /**
-     * Applies one holding's broker import atomically: drop the synthetic opening entry (if any),
+     * Applies one holding's broker import atomically: drop the app entries the tradebook replaces,
      * add the imported trades, then recompute units and cost from the full ledger.
      * Either all of it lands or none of it does.
      */
     @Transaction
     suspend fun applyImportForHolding(
         holdingId: Int,
-        removeTransaction: TransactionEntity?,
+        removeTransactions: List<TransactionEntity>,
         newTransactions: List<TransactionEntity>
     ) {
-        removeTransaction?.let { deleteTransaction(it) }
+        removeTransactions.forEach { deleteTransaction(it) }
         newTransactions.forEach { insertTransaction(it) }
         val holding = getHoldingById(holdingId) ?: return
         val totals = TransactionLedger.recalculate(getTransactionsForHoldingSync(holdingId))
