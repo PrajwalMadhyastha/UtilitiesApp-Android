@@ -170,8 +170,8 @@ class TradebookImportPlannerTest {
     fun handEnteredEntriesOnOtherDaysAreReplacedToo() {
         // The owner logged a Zerodha buy by hand on the wrong day: the tradebook date wins.
         val holding = stock(1, "ACME", 25.0)
-        val seeded = tx(10, 1, istMidnight(2026, 1, 1), 20.0, 100.0)
-        val handEntered = tx(11, 1, istMidnight(2026, 3, 1), 5.0, 120.0)
+        val seeded = tx(10, 1, istMidnight(2026, 1, 1) + 14 * hour, 20.0, 100.0)
+        val handEntered = tx(11, 1, istMidnight(2026, 3, 1) + 14 * hour, 5.0, 120.0)
         val plan = TradebookImportPlanner.plan(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 20.0, 90.0),
@@ -211,7 +211,7 @@ class TradebookImportPlannerTest {
     fun mismatchFromBonusIsVisibleAndFixedByZeroCostAdjustment() {
         // App says 20 units; tradebook only has the original 10 (a 1:1 bonus isn't in the tradebook)
         val holding = stock(1, "ACME", 20.0)
-        val seeded = tx(10, 1, istMidnight(2026, 6, 1), 20.0, 50.0)
+        val seeded = tx(10, 1, istMidnight(2026, 6, 1) + 14 * hour, 20.0, 50.0)
         val plan = TradebookImportPlanner.plan(
             listOf(listOf(row("ACME", "INE1", apr2, "BUY", 10.0, 100.0))),
             listOf(holding), mapOf(1 to listOf(seeded)), emptyMap()
@@ -231,7 +231,7 @@ class TradebookImportPlannerTest {
         // 10 bought on the old ISIN, 1:5 split (new ISIN, same symbol), 5 more bought on the new ISIN.
         // The app holds 55. The tradebook nets 15, so a single +40 bonus/split fixes it.
         val holding = stock(1, "ACME", 55.0)
-        val seeded = tx(10, 1, istMidnight(2026, 6, 1), 55.0, 20.0)
+        val seeded = tx(10, 1, istMidnight(2026, 6, 1) + 14 * hour, 55.0, 20.0)
         val plan = TradebookImportPlanner.plan(
             listOf(listOf(
                 row("ACME", "INE_OLD", apr2, "BUY", 10.0, 500.0),
@@ -358,7 +358,7 @@ class TradebookImportPlannerTest {
     fun bonusSplitEntriesAreKeptWhenReplacing() {
         // 10 bought, then a 1:1 bonus the owner already recorded as a ₹0 BUY → 20 units.
         val holding = stock(1, "ACME", 20.0)
-        val seeded = tx(1, 1, istMidnight(2026, 1, 1), 10.0, 100.0)
+        val seeded = tx(1, 1, istMidnight(2026, 1, 1) + 14 * hour, 10.0, 100.0)
         val bonus = tx(2, 1, istMidnight(2026, 2, 1), 10.0, 0.0)
         val plan = TradebookImportPlanner.plan(
             listOf(listOf(row("ACME", "INE1", apr2, "BUY", 10.0, 90.0))),
@@ -513,7 +513,7 @@ class TradebookImportPlannerTest {
     fun newTradesThatAlsoReplaceEntriesStillNeedMatchingUnits() {
         // Seeded 10 units, but the tradebook has 10 bought plus a later 2 not reflected in the app.
         val holding = stock(1, "ACME", 10.0)
-        val seeded = tx(1, 1, istMidnight(2026, 1, 1), 10.0, 100.0)
+        val seeded = tx(1, 1, istMidnight(2026, 1, 1) + 14 * hour, 10.0, 100.0)
         val plan = TradebookImportPlanner.plan(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
@@ -525,6 +525,7 @@ class TradebookImportPlannerTest {
         assertEquals(listOf(seeded), plan.entriesToReplace)
         assertEquals(12.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("replacing app entries and the units differ: owner checks first", plan.includeByDefault)
+        assertFalse("no entries before the tradebook are kept", plan.keptHistoryMayDouble(replaceExisting = true))
     }
 
     @Test
@@ -574,6 +575,7 @@ class TradebookImportPlannerTest {
         assertTrue(plan.entriesToReplace.isEmpty())
         assertEquals(23.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("the app's entries weren't imported, so the owner checks first", plan.includeByDefault)
+        assertTrue("kept earlier entries may already count the May buy", plan.keptHistoryMayDouble(replaceExisting = true))
     }
 
     @Test
@@ -606,5 +608,6 @@ class TradebookImportPlannerTest {
         assertTrue(plan.entriesToReplace.isEmpty())
         assertEquals(16.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertTrue(plan.includeByDefault)
+        assertFalse("imported history can't already count the new trade", plan.keptHistoryMayDouble(replaceExisting = true))
     }
 }

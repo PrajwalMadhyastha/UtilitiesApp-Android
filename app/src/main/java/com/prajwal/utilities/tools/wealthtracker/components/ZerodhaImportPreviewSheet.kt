@@ -300,6 +300,10 @@ private fun HoldingPlanCard(
                     } else if (projected > plan.appUnits && !choice.replaceExisting && plan.entriesToReplace.isNotEmpty()) {
                         "Not selected because the units differ: with Replace off, the tradebook is added on top of the " +
                             "app's own entries and the holding would double. Tick Replace below."
+                    } else if (plan.keptHistoryMayDouble(choice.replaceExisting, choice.adjustments)) {
+                        "Not selected because the units differ: the app's entries from before $from are kept, and " +
+                            "they may already include these trades. Pick the earlier years' tradebooks too, so " +
+                            "those entries are checked, rather than ticking this."
                     } else if (projected > plan.appUnits) {
                         "Not selected because the units differ: the tradebook has trades not yet in the app. " +
                             "Check them, then tick to import."

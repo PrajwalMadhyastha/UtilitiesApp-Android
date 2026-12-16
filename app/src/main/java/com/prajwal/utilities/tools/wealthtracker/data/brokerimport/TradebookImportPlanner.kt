@@ -75,6 +75,16 @@ data class HoldingImportPlan(
         get() = (newTrades.isNotEmpty() || entriesToReplace.isNotEmpty()) &&
             (unitsMatch(replaceExisting = true) || (entriesToReplace.isEmpty() && appHistoryIsImported))
 
+    /**
+     * The import would add units, and the app keeps entries from before the tradebook that weren't
+     * imported (hand entries, the seeded base BUY). Those may already count the new trades, so
+     * ticking the row could double the holding: the owner should pick the earlier years' files.
+     */
+    fun keptHistoryMayDouble(replaceExisting: Boolean, adjustments: List<PlannedTrade> = emptyList()): Boolean =
+        newTrades.isNotEmpty() &&
+            entriesBeforeTradebook.any { !TradebookImportPlanner.hasImportTimestamp(it.timestamp) } &&
+            projectedUnits(replaceExisting, adjustments) > appUnits + UNITS_MATCH_TOLERANCE
+
     /** The app has entries for the holding, and every one bar bonus/split came from a tradebook import. */
     private val appHistoryIsImported: Boolean
         get() = existingTransactions.filterNot { TransactionLedger.isBonusOrSplit(it) }
@@ -300,6 +310,12 @@ object TradebookImportPlanner {
     /**
      * Imported trades sit exactly on IST midnight (sells 1 ms after it, see [aggregate]). Entries
      * logged in the app keep the time of day they were saved at, so they practically never do.
+     *
+     * This depends on the app's own dialogs: the top-up and sell dialogs in `HoldingsTab` and
+     * `AddEditTransactionDialog` put the current time of day on the picked date, and the seeded
+     * base BUY is dated 1 s before another entry or at the holding's last update. If a dialog
+     * ever stores a bare date (midnight), hand entries would pass as imported and incremental
+     * imports could be pre-selected on top of history that already counts their trades.
      */
     internal fun hasImportTimestamp(millis: Long): Boolean =
         Math.floorMod(millis + ZerodhaTradebookParser.IST.getOffset(millis), DAY_MILLIS) <= 1L
