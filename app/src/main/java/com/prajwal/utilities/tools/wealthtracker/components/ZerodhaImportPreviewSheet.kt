@@ -96,13 +96,11 @@ fun ZerodhaImportPreviewSheet(
         val missing = p.appUnits - p.projectedUnits(choice.replaceExisting, choice.adjustments)
         BonusSplitDialog(
             holdingName = p.holding.name.ifBlank { p.symbol },
-            // A likely double import needs its extra entries replaced, not topping up: don't suggest units.
-            // Nor when replacing entries newer than the file causes the shortfall: those may be real
-            // trades the file predates, and a bonus would paper over deleting them.
+            // Only suggest units when the shortfall can't come from replacing app entries. If it can,
+            // the missing units may be a missing year's tradebook, a double import or real trades the
+            // file predates, and a pre-filled bonus would paper over that. The owner types the units.
             suggestedUnits = if (
-                missing > 0 &&
-                !p.mayBeDoubleImported(choice.replaceExisting, choice.adjustments) &&
-                !(choice.replaceExisting && p.entriesAfterTradebook.isNotEmpty())
+                missing > 0 && !(choice.replaceExisting && p.entriesToReplace.isNotEmpty())
             ) missing else 0.0,
             onDismiss = { adjustmentFor = null },
             onAdd = { trade ->
@@ -421,12 +419,14 @@ private fun BonusSplitDialog(
             onDismissRequest = { showPicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    // The picker returns UTC midnight; store IST midnight of the same calendar day.
+                    // The picker returns UTC midnight; store IST midday of the same calendar day. Midday
+                    // keeps a bonus after that day's trades and never on IST midnight, which marks
+                    // trades written by a tradebook import (TradebookImportPlanner.hasImportTimestamp).
                     pickerState.selectedDateMillis?.let { utc ->
                         val c = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { timeInMillis = utc }
                         exDateMillis = Calendar.getInstance(ZerodhaTradebookParser.IST).apply {
                             clear()
-                            set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH))
+                            set(c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH), 12, 0, 0)
                         }.timeInMillis
                     }
                     showPicker = false

@@ -71,15 +71,27 @@ data class HoldingImportPlan(
 
     /**
      * Starts selected when there's something to do and either the result lines up with the app's
-     * units, or it's an incremental import: none of the app's entries are replaced, and all of
-     * them (bonus/split aside) came from earlier tradebook imports, so the new trades can't
-     * already be counted in them. Entries logged in the app, and the base BUY the app seeds, carry
+     * units, or it's an incremental import: none of the app's entries are replaced, all of them
+     * (bonus/split aside) came from earlier tradebook imports, and every new trade is newer than
+     * all of them, so the new trades can't already be counted in them. Entries logged in the app, and the base BUY the app seeds, carry
      * a time of day and may already include the new trades. Otherwise the owner checks it and
      * opts in.
      */
     val includeByDefault: Boolean
         get() = (newTrades.isNotEmpty() || entriesToReplace.isNotEmpty()) &&
-            (unitsMatch(replaceExisting = true) || (entriesToReplace.isEmpty() && appHistoryIsImported))
+            (unitsMatch(replaceExisting = true) ||
+                (entriesToReplace.isEmpty() && appHistoryIsImported && newTradesFollowAppHistory))
+
+    /**
+     * Every new trade is dated after all of the app's entries, bonus/split included: the file
+     * continues the history. An older file's trades may already be stood in for by a bonus/split
+     * or another entry, so those rows aren't pre-selected.
+     */
+    private val newTradesFollowAppHistory: Boolean
+        get() {
+            val latest = existingTransactions.maxOfOrNull { it.timestamp } ?: return false
+            return newTrades.all { it.dateMillis > latest }
+        }
 
     /**
      * The import would add units, and the app keeps entries from before the tradebook that weren't

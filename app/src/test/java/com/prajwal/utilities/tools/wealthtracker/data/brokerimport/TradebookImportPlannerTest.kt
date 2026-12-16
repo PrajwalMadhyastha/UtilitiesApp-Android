@@ -683,4 +683,23 @@ class TradebookImportPlannerTest {
         assertEquals(25.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertTrue(plan.includeByDefault)
     }
+
+    @Test
+    fun olderYearFileOnTopOfAStandInBonusIsNotPreTicked() {
+        // FY26 imported alone (a 5-unit buy), and the 10-unit shortfall from earlier years was
+        // added as a ₹0 bonus at IST midday. Now the FY24 file brings the real 10 units, older
+        // than everything in the app: adding them would give 25 against 15, so the owner checks.
+        val holding = stock(1, "ACME", 15.0)
+        val fy26 = tx(1, 1, istMidnight(2025, 6, 2), 5.0, 120.0)
+        val standIn = tx(2, 1, istMidnight(2025, 6, 2) + 12 * hour, 10.0, 0.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", istMidnight(2023, 6, 1), "BUY", 10.0, 70.0))),
+            listOf(holding), mapOf(1 to listOf(fy26, standIn)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(1, plan.newTrades.size)
+        assertTrue(plan.entriesToReplace.isEmpty())
+        assertEquals(25.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("the new trades are older than the app's entries", plan.includeByDefault)
+    }
 }
