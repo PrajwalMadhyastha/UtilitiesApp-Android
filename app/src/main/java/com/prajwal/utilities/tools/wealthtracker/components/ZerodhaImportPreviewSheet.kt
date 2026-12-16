@@ -110,7 +110,9 @@ fun ZerodhaImportPreviewSheet(
         )
     }
 
-    val selectedCount = plan.holdings.count { choices[it.holding.id]?.include == true }
+    val selectedCount = plan.holdings.count { p ->
+        choices[p.holding.id]?.let { it.include && p.writesSomething(it) } == true
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -203,7 +205,8 @@ fun ZerodhaImportPreviewSheet(
                         onConfirm(
                             plan.holdings.mapNotNull { p ->
                                 val c = choices.getValue(p.holding.id)
-                                if (!c.include) null
+                                // A ticked row that would write nothing (Replace off, no trades) isn't an import.
+                                if (!c.include || !p.writesSomething(c)) null
                                 else ZerodhaImportSelection(p.holding.id, c.replaceExisting && p.entriesToReplace.isNotEmpty(), c.adjustments)
                             }
                         )
@@ -294,6 +297,12 @@ private fun HoldingPlanCard(
                             "in the app, but the app has ${fmtUnits(plan.appUnits - projected)} more units. If you bought " +
                             "any before $from, pick those years' tradebooks too. Otherwise they're probably from an " +
                             "earlier double import: tick to replace the entries below."
+                    } else if (projected > plan.appUnits && !choice.replaceExisting && plan.entriesToReplace.isNotEmpty()) {
+                        "Not selected because the units differ: with Replace off, the tradebook is added on top of the " +
+                            "app's own entries and the holding would double. Tick Replace below."
+                    } else if (projected > plan.appUnits) {
+                        "Not selected because the units differ: the tradebook has trades not yet in the app. " +
+                            "Check them, then tick to import."
                     } else {
                         "Not selected because the units differ. Units bought before $from need that year's tradebook, " +
                             "not a bonus/split. Check them, add a bonus/split, or tick to import anyway."

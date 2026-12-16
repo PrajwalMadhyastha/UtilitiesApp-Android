@@ -446,8 +446,9 @@ class TradebookImportPlannerTest {
 
     @Test
     fun newMonthFileAddsItsTradeOnTopOfEarlierHistory() {
-        // 15 units from earlier years; the new file only has a Jun 2025 buy of 2.
-        val holding = stock(1, "ACME", 17.0)
+        // 15 units from earlier years (the app recalculates units from its entries); the new file
+        // only has a Jun 2025 buy of 2.
+        val holding = stock(1, "ACME", 15.0)
         val fy23 = tx(1, 1, istMidnight(2023, 6, 1), 10.0, 80.0)
         val fy25 = tx(2, 1, may9, 5.0, 120.0)
         val jun = istMidnight(2025, 6, 12)
@@ -460,6 +461,25 @@ class TradebookImportPlannerTest {
         assertTrue("earlier years stay", plan.entriesToReplace.isEmpty())
         assertEquals(listOf(fy23, fy25), plan.entriesBeforeTradebook)
         assertEquals(17.0, plan.projectedUnits(replaceExisting = true), 1e-9)
-        assertTrue(plan.includeByDefault)
+        assertFalse("units change, as they should with a new trade", plan.unitsMatch(replaceExisting = true))
+        assertTrue("only new trades, nothing replaced: starts ticked", plan.includeByDefault)
+    }
+
+    @Test
+    fun newTradesThatAlsoReplaceEntriesStillNeedMatchingUnits() {
+        // Seeded 10 units, but the tradebook has 10 bought plus a later 2 not reflected in the app.
+        val holding = stock(1, "ACME", 10.0)
+        val seeded = tx(1, 1, istMidnight(2026, 1, 1), 10.0, 100.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 2.0, 120.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(seeded)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(seeded), plan.entriesToReplace)
+        assertEquals(12.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("replacing app entries and the units differ: owner checks first", plan.includeByDefault)
     }
 }
