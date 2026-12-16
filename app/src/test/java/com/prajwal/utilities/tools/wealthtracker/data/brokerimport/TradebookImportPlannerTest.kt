@@ -511,4 +511,56 @@ class TradebookImportPlannerTest {
         assertTrue(plan.unitsMatch(replaceExisting = true))
         assertTrue(plan.includeByDefault)
     }
+
+    @Test
+    fun seededBaseBuyBeforeABackdatedEntryIsNotAnIncrementalImport() {
+        // Holding added in 2026 with 15 units (already including a May 2025 buy of 5). The owner
+        // then logged a 2023 top-up of 3 at 10:00, so the app seeded a 15-unit base BUY one
+        // second earlier. Both are older than the FY25 file, so they're kept; adding the file's
+        // May buy on top would give 23 against the app's 18.
+        val holding = stock(1, "ACME", 18.0)
+        val topUpAt = istMidnight(2023, 6, 1) + 10 * hour
+        val base = tx(1, 1, topUpAt - 1000, 15.0, 80.0)
+        val topUp = tx(2, 1, topUpAt, 3.0, 90.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", may9, "BUY", 5.0, 120.0))),
+            listOf(holding), mapOf(1 to listOf(base, topUp)), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.entriesToReplace.isEmpty())
+        assertEquals(23.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("the app's entries weren't imported, so the owner checks first", plan.includeByDefault)
+    }
+
+    @Test
+    fun handLoggedHistoryPlusNewTradesIsNotPreTicked() {
+        // Entries logged in the app carry a time of day; the new trade may already be counted in them.
+        val holding = stock(1, "ACME", 15.0)
+        val hand = tx(1, 1, istMidnight(2023, 6, 1) + 14 * hour, 15.0, 80.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", may9, "BUY", 2.0, 120.0))),
+            listOf(holding), mapOf(1 to listOf(hand)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(1, plan.newTrades.size)
+        assertFalse(plan.includeByDefault)
+    }
+
+    @Test
+    fun earlierImportedSellAndKeptBonusStillCountAsAnIncrementalImport() {
+        // An earlier import wrote a buy at IST midnight and a sell at midnight + 1 ms; a ₹0 bonus
+        // was added from the preview. A new trade on top of that is a plain incremental import.
+        val holding = stock(1, "ACME", 14.0)
+        val buy = tx(1, 1, istMidnight(2023, 6, 1), 10.0, 80.0)
+        val sell = tx(2, 1, istMidnight(2023, 9, 1) + 1, 3.0, 95.0, TransactionType.SELL)
+        val bonus = tx(3, 1, istMidnight(2023, 12, 1), 7.0, 0.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", may9, "BUY", 2.0, 120.0))),
+            listOf(holding), mapOf(1 to listOf(buy, sell, bonus)), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.entriesToReplace.isEmpty())
+        assertEquals(16.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
+    }
 }

@@ -65,14 +65,20 @@ data class HoldingImportPlan(
 
     /**
      * Starts selected when there's something to do and either the result lines up with the app's
-     * units, or it's an incremental import: the app already has entries for the holding, none are
-     * replaced, and the new trades are simply added on top. A holding with units but no entries
-     * yet (not seeded) isn't incremental: the file alone would set its units. Otherwise the owner
-     * checks it and opts in.
+     * units, or it's an incremental import: none of the app's entries are replaced, and all of
+     * them (bonus/split aside) came from earlier tradebook imports, so the new trades can't
+     * already be counted in them. Entries logged in the app, and the base BUY the app seeds, carry
+     * a time of day and may already include the new trades. Otherwise the owner checks it and
+     * opts in.
      */
     val includeByDefault: Boolean
         get() = (newTrades.isNotEmpty() || entriesToReplace.isNotEmpty()) &&
-            (unitsMatch(replaceExisting = true) || (entriesToReplace.isEmpty() && existingTransactions.isNotEmpty()))
+            (unitsMatch(replaceExisting = true) || (entriesToReplace.isEmpty() && appHistoryIsImported))
+
+    /** The app has entries for the holding, and every one bar bonus/split came from a tradebook import. */
+    private val appHistoryIsImported: Boolean
+        get() = existingTransactions.filterNot { TransactionLedger.isBonusOrSplit(it) }
+            .let { own -> own.isNotEmpty() && own.all { TradebookImportPlanner.hasImportTimestamp(it.timestamp) } }
 
     /**
      * Every tradebook trade is already in the app, yet the app holds more units than the tradebook
@@ -259,6 +265,13 @@ object TradebookImportPlanner {
         identifier.trim().uppercase(Locale.ROOT)
             .removePrefix("NSE:").removePrefix("BSE:")
             .removeSuffix(".NS").removeSuffix(".BO")
+
+    /**
+     * Imported trades sit exactly on IST midnight (sells 1 ms after it, see [aggregate]). Entries
+     * logged in the app keep the time of day they were saved at, so they practically never do.
+     */
+    internal fun hasImportTimestamp(millis: Long): Boolean =
+        Math.floorMod(millis + ZerodhaTradebookParser.IST.getOffset(millis), DAY_MILLIS) <= 1L
 
     private fun istDay(millis: Long): Long {
         val offset = ZerodhaTradebookParser.IST.getOffset(millis)
