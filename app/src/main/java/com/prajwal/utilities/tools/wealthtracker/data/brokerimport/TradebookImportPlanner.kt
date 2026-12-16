@@ -37,7 +37,8 @@ data class HoldingImportPlan(
      * The app's own entries, from the tradebook's first day on, that it doesn't account for: the
      * seeded "Day Zero" BUY, in-app top-ups and sells, hand entries on other dates. From its first
      * trade on, the tradebook is the holding's history, so these are replaced by it. Bonus/split
-     * (₹0 BUY) entries are never listed here: the tradebook doesn't contain them.
+     * entries (a ₹0 BUY after a priced BUY, see [TradebookImportPlanner.isBonusOrSplitIn]) are
+     * never listed here: the tradebook doesn't contain them.
      */
     val entriesToReplace: List<TransactionEntity>,
     /**
@@ -87,7 +88,7 @@ data class HoldingImportPlan(
 
     /** The app has entries for the holding, and every one bar bonus/split came from a tradebook import. */
     private val appHistoryIsImported: Boolean
-        get() = existingTransactions.filterNot { TransactionLedger.isBonusOrSplit(it) }
+        get() = existingTransactions.filterNot { TradebookImportPlanner.isBonusOrSplitIn(it, existingTransactions) }
             .let { own -> own.isNotEmpty() && own.all { TradebookImportPlanner.hasImportTimestamp(it.timestamp) } }
 
     /**
@@ -259,7 +260,7 @@ object TradebookImportPlanner {
             val coversFrom = istDay(trades.first().dateMillis) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
             val coversUntil = (istDay(trades.last().dateMillis) + 1) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
             val (entriesToReplace, entriesBefore) = unconsumed
-                .filterNot { TransactionLedger.isBonusOrSplit(it) }
+                .filterNot { isBonusOrSplitIn(it, existing) }
                 .partition { it.timestamp >= coversFrom }
 
             plans += HoldingImportPlan(
@@ -306,6 +307,15 @@ object TradebookImportPlanner {
         identifier.trim().uppercase(Locale.ROOT)
             .removePrefix("NSE:").removePrefix("BSE:")
             .removeSuffix(".NS").removeSuffix(".BO")
+
+    /**
+     * A ₹0 BUY is a bonus/split only if a priced BUY comes before it: there must be shares for the
+     * bonus to be on. A ₹0 BUY with none before it is the starting position the app seeds for a
+     * holding with ₹0 invested (migration 4→5, legacy seeding), which the tradebook replaces.
+     */
+    internal fun isBonusOrSplitIn(tx: TransactionEntity, all: List<TransactionEntity>): Boolean =
+        TransactionLedger.isBonusOrSplit(tx) &&
+            all.any { it !== tx && it.type == TransactionType.BUY && it.pricePerUnit > 0.0 && it.timestamp <= tx.timestamp }
 
     /**
      * Imported trades sit exactly on IST midnight (sells 1 ms after it, see [aggregate]). Entries

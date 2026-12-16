@@ -446,7 +446,8 @@ class TradebookImportPlannerTest {
         )
         val seeded = tx(1, 1, istMidnight(2026, 1, 10) + 14 * hour, 10.0, 100.0)
         val topUp = tx(2, 1, istMidnight(2026, 3, 3) + 19 * hour, 2.0, 100.0)
-        val bonus = tx(3, 1, istMidnight(2025, 6, 1), 12.0, 0.0)
+        // Recorded after the seeded BUY: a bonus needs shares before it (see isBonusOrSplitIn).
+        val bonus = tx(3, 1, istMidnight(2026, 2, 1), 12.0, 0.0)
         val first = TradebookImportPlanner.plan(
             listOf(trades), listOf(stock(1, "ACME", 24.0)), mapOf(1 to listOf(seeded, topUp, bonus)), emptyMap()
         ).holdings.single()
@@ -609,5 +610,39 @@ class TradebookImportPlannerTest {
         assertEquals(16.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertTrue(plan.includeByDefault)
         assertFalse("imported history can't already count the new trade", plan.keptHistoryMayDouble(replaceExisting = true))
+    }
+
+    @Test
+    fun zeroPriceSeededBuyIsReplacedNotKeptAsABonus() {
+        // A holding with ₹0 invested gets its base BUY seeded at ₹0. With no priced BUY before it,
+        // it's the starting position, not a bonus, so the tradebook replaces it.
+        val holding = stock(1, "ACME", 15.0, invested = 0.0)
+        val seeded = tx(1, 1, istMidnight(2026, 1, 10) + 14 * hour, 15.0, 0.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(seeded)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(seeded), plan.entriesToReplace)
+        assertEquals(15.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
+    }
+
+    @Test
+    fun zeroPriceBuyAfterAPricedBuyIsStillKeptAsABonus() {
+        // Imported 10 at IST midnight, then a ₹0 bonus of 10 dated later: the bonus stays.
+        val holding = stock(1, "ACME", 20.0)
+        val buy = tx(1, 1, apr2, 10.0, 90.0)
+        val bonus = tx(2, 1, istMidnight(2025, 8, 1), 10.0, 0.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", apr2, "BUY", 10.0, 90.0))),
+            listOf(holding), mapOf(1 to listOf(buy, bonus)), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.entriesToReplace.isEmpty())
+        assertEquals(20.0, plan.projectedUnits(replaceExisting = true), 1e-9)
     }
 }
