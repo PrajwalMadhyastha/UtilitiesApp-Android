@@ -39,15 +39,23 @@ private data class RowChoice(
 
 private const val UNITS_EPSILON = 0.001
 
+/** Whether importing the row with this choice would write anything at all. */
+private fun HoldingImportPlan.writesSomething(choice: RowChoice): Boolean =
+    newTrades.isNotEmpty() || choice.adjustments.isNotEmpty() || (choice.replaceExisting && entriesToReplace.isNotEmpty())
+
 /**
- * A change that breaks a selected row's units match also unselects it, so the import never
- * silently doubles (or under-counts) a holding that was selected while it lined up.
+ * Keeps a row's selection in step with its units: a change that breaks the match unselects it,
+ * so the import never silently doubles (or under-counts) a holding, and a change that restores
+ * the match selects it again, as adding a bonus/split does.
  */
 private fun HoldingImportPlan.guarded(old: RowChoice, new: RowChoice): RowChoice {
-    val broke = old.include &&
-        unitsMatch(old.replaceExisting, old.adjustments) &&
-        !unitsMatch(new.replaceExisting, new.adjustments)
-    return if (broke) new.copy(include = false) else new
+    val wasMatching = unitsMatch(old.replaceExisting, old.adjustments)
+    val nowMatching = unitsMatch(new.replaceExisting, new.adjustments)
+    return when {
+        wasMatching && !nowMatching -> new.copy(include = false)
+        !wasMatching && nowMatching && writesSomething(new) -> new.copy(include = true)
+        else -> new
+    }
 }
 
 private fun fmtUnits(units: Double): String =
@@ -279,9 +287,19 @@ private fun HoldingPlanCard(
             if (mismatch && !choice.include && hasWork) {
                 Text(
                     if (likelyDoubled) {
-                        "Not selected because the units differ. Every tradebook trade is already in the app, so the extra " +
-                            "${fmtUnits(plan.appUnits - projected)} units are probably from an earlier double import. " +
-                            "Tick to replace the entries below and clean it up."
+                        val extra = fmtUnits(plan.appUnits - projected)
+                        val after = plan.entriesAfterTradebook.size
+                        if (after == 0) {
+                            "Not selected because the units differ. Every tradebook trade is already in the app, so the extra " +
+                                "$extra units are probably from an earlier double import. " +
+                                "Tick to replace the entries below and clean it up."
+                        } else {
+                            val end = dateFmt.format(Date(plan.tradebookCoversUntilMillis - 1))
+                            "Not selected because the units differ. Every trade in this tradebook (up to $end) is already in " +
+                                "the app, but the app has $extra more units. $after of the entries below " +
+                                "${if (after == 1) "is" else "are"} dated after $end: if you traded since then, import a newer " +
+                                "tradebook first. Otherwise they're probably from an earlier double import: tick to replace them."
+                        }
                     } else {
                         "Not selected because the units differ. Check them, add a bonus/split, or tick to import anyway."
                     },

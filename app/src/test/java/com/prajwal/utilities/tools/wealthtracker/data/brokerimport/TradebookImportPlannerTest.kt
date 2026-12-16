@@ -347,6 +347,81 @@ class TradebookImportPlannerTest {
         assertEquals(15.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("app units are the doubled figure, so the row starts unticked", plan.includeByDefault)
         assertTrue(plan.mayBeDoubleImported(replaceExisting = true))
+        assertEquals("the seeded and top-up entries postdate the 2025 trades", listOf(seeded, topUp), plan.entriesAfterTradebook)
         assertFalse("keeping the extra entries leaves it doubled, not a cleanup", plan.mayBeDoubleImported(replaceExisting = false))
+    }
+
+    @Test
+    fun appEntryAfterTheTradebookEndsIsCalledOut() {
+        // Tradebook downloaded up to May 9; the owner then logged a real 5-unit buy on Jun 20 in the app.
+        val holding = stock(1, "ACME", 20.0)
+        val importedA = tx(1, 1, apr2, 10.0, 90.0)
+        val importedB = tx(2, 1, may9, 5.0, 120.0)
+        val laterBuy = tx(3, 1, istMidnight(2025, 6, 20) + 10 * hour, 5.0, 130.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(importedA, importedB, laterBuy)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(laterBuy), plan.entriesToReplace)
+        assertFalse("the extra entry is newer than the tradebook", plan.includeByDefault)
+        assertTrue(plan.mayBeDoubleImported(replaceExisting = true))
+        assertEquals("may be a real trade the file predates", listOf(laterBuy), plan.entriesAfterTradebook)
+    }
+
+    @Test
+    fun appEntryLaterOnTheTradebooksLastDayStillCountsAsCovered() {
+        // Doubled state where the extra entry was logged by hand at 19:00 on the tradebook's last day.
+        val holding = stock(1, "ACME", 20.0)
+        val importedA = tx(1, 1, apr2, 10.0, 90.0)
+        val importedB = tx(2, 1, may9, 5.0, 120.0)
+        val handB = tx(3, 1, may9 + 19 * hour, 5.0, 120.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(
+                row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+                row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
+            )),
+            listOf(holding), mapOf(1 to listOf(importedA, importedB, handB)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(handB), plan.entriesToReplace)
+        assertTrue(plan.mayBeDoubleImported(replaceExisting = true))
+        assertTrue("logged on the tradebook's last day, so covered", plan.entriesAfterTradebook.isEmpty())
+    }
+
+    @Test
+    fun secondImportAfterARealImportFindsNothingToDo() {
+        // First import: seeded BUY + in-app top-up replaced by the tradebook; a ₹0 bonus kept.
+        val trades = listOf(
+            row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
+            row("ACME", "INE1", may9, "BUY", 5.0, 120.0),
+            row("ACME", "INE1", may9, "SELL", 3.0, 125.0)
+        )
+        val seeded = tx(1, 1, istMidnight(2026, 1, 10) + 14 * hour, 10.0, 100.0)
+        val topUp = tx(2, 1, istMidnight(2026, 3, 3) + 19 * hour, 2.0, 100.0)
+        val bonus = tx(3, 1, istMidnight(2025, 6, 1), 12.0, 0.0)
+        val first = TradebookImportPlanner.plan(
+            listOf(trades), listOf(stock(1, "ACME", 24.0)), mapOf(1 to listOf(seeded, topUp, bonus)), emptyMap()
+        ).holdings.single()
+        assertEquals(listOf(seeded, topUp), first.entriesToReplace)
+        assertTrue(first.includeByDefault)
+
+        // What the import writes: the bonus kept, the tradebook trades inserted.
+        val ledger = listOf(bonus) + first.newTrades.mapIndexed { i, t -> t.toEntity(1).copy(id = 10 + i) }
+        val units = first.projectedUnits(replaceExisting = true)
+        assertEquals(24.0, units, 1e-9)
+
+        val second = TradebookImportPlanner.plan(
+            listOf(trades), listOf(stock(1, "ACME", units)), mapOf(1 to ledger), emptyMap()
+        ).holdings.single()
+        assertTrue(second.newTrades.isEmpty())
+        assertEquals(3, second.duplicateTradesSkipped)
+        assertTrue("the kept bonus is never replaced", second.entriesToReplace.isEmpty())
+        assertEquals(24.0, second.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("nothing to do, so unticked", second.includeByDefault)
+        assertFalse(second.mayBeDoubleImported(replaceExisting = true))
     }
 }

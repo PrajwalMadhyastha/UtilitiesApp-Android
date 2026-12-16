@@ -39,7 +39,9 @@ data class HoldingImportPlan(
      * is the full history, so these are replaced by it. Bonus/split (₹0 BUY) entries are never
      * listed here: the tradebook doesn't contain them.
      */
-    val entriesToReplace: List<TransactionEntity>
+    val entriesToReplace: List<TransactionEntity>,
+    /** End (exclusive, IST) of the last day the tradebook covers for this holding. */
+    val tradebookCoversUntilMillis: Long
 ) {
     val appUnits: Double get() = holding.unitsHeld
 
@@ -61,11 +63,19 @@ data class HoldingImportPlan(
     /**
      * Every tradebook trade is already in the app, yet the app holds more units than the tradebook
      * once the extra entries go: the extras are most likely an earlier double import, so the fix is
-     * to replace them, not to top up with a bonus/split.
+     * to replace them, not to top up with a bonus/split. Check [entriesAfterTradebook] too: those
+     * may be real trades the file predates.
      */
     fun mayBeDoubleImported(replaceExisting: Boolean, adjustments: List<PlannedTrade> = emptyList()): Boolean =
         replaceExisting && newTrades.isEmpty() && duplicateTradesSkipped > 0 && entriesToReplace.isNotEmpty() &&
             projectedUnits(replaceExisting, adjustments) < appUnits - UNITS_MATCH_TOLERANCE
+
+    /**
+     * Entries to replace dated after the tradebook's last day. The seeded "Day Zero" BUY is often
+     * one; so is a real trade made after the file was downloaded, which replacing would delete.
+     */
+    val entriesAfterTradebook: List<TransactionEntity>
+        get() = entriesToReplace.filter { it.timestamp >= tradebookCoversUntilMillis }
 
     private companion object {
         const val UNITS_MATCH_TOLERANCE = 0.001
@@ -91,6 +101,7 @@ data class TradebookImportPlan(
 object TradebookImportPlanner {
 
     private const val UNITS_TOLERANCE = 0.001 // MF units are quoted to 3 decimals
+    private const val DAY_MILLIS = 86_400_000L
 
     /**
      * Merges the rows of several files. Overlapping downloads contain the same fills, so for each
@@ -192,7 +203,10 @@ object TradebookImportPlanner {
                 newTrades = newTrades,
                 duplicateTradesSkipped = duplicates,
                 existingTransactions = existing,
-                entriesToReplace = entriesToReplace
+                entriesToReplace = entriesToReplace,
+                // IST has no DST, so the raw offset turns the IST day number back into UTC millis.
+                tradebookCoversUntilMillis = (istDay(trades.last().dateMillis) + 1) * DAY_MILLIS -
+                    ZerodhaTradebookParser.IST.rawOffset
             )
         }
 
@@ -229,6 +243,6 @@ object TradebookImportPlanner {
 
     private fun istDay(millis: Long): Long {
         val offset = ZerodhaTradebookParser.IST.getOffset(millis)
-        return Math.floorDiv(millis + offset, 86_400_000L)
+        return Math.floorDiv(millis + offset, DAY_MILLIS)
     }
 }
