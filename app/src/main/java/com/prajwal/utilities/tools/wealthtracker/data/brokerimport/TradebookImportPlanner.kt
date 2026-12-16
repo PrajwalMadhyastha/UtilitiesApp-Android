@@ -124,18 +124,48 @@ object TradebookImportPlanner {
     private const val DAY_MILLIS = 86_400_000L
 
     /**
+     * What identifies a fill across downloads. The symbol is left out: Coin has written the same
+     * fund's name in different case in different downloads ("HDFC SMALL CAP FUND - DIRECT PLAN"
+     * vs "HDFC Small Cap Fund - Direct Plan"), and the ISIN already says which instrument it is.
+     */
+    private data class FillKey(
+        val isin: String,
+        val tradeDateMillis: Long,
+        val exchange: String?,
+        val segment: String?,
+        val tradeType: String,
+        val quantity: Double,
+        val price: Double,
+        val executionTime: String?
+    )
+
+    private fun TradebookRow.fillKey() = FillKey(
+        isin = isin.trim().uppercase(Locale.ROOT),
+        tradeDateMillis = tradeDateMillis,
+        exchange = exchange?.trim()?.uppercase(Locale.ROOT),
+        segment = segment?.trim()?.uppercase(Locale.ROOT),
+        tradeType = tradeType,
+        quantity = quantity,
+        price = price,
+        executionTime = executionTime?.trim()
+    )
+
+    /**
      * Merges the rows of several files. Overlapping downloads contain the same fills, so for each
-     * distinct fill the count is the highest seen in any single file (not the sum). Identical fills
-     * inside one file are kept: they can be genuine separate fills.
+     * distinct fill ([FillKey]) the count is the highest seen in any single file (not the sum).
+     * Identical fills inside one file are kept: they can be genuine separate fills. Each fill keeps
+     * the row first seen for it, so one spelling of the name is used throughout.
      */
     fun mergeFiles(files: List<List<TradebookRow>>): List<TradebookRow> {
-        val maxCount = linkedMapOf<TradebookRow, Int>()
+        val maxCount = linkedMapOf<FillKey, Int>()
+        val firstSeen = hashMapOf<FillKey, TradebookRow>()
         for (file in files) {
-            for ((row, count) in file.groupingBy { it }.eachCount()) {
-                maxCount[row] = maxOf(maxCount[row] ?: 0, count)
+            for (row in file) firstSeen.putIfAbsent(row.fillKey(), row)
+            for ((key, count) in file.groupingBy { it.fillKey() }.eachCount()) {
+                maxCount[key] = maxOf(maxCount[key] ?: 0, count)
             }
         }
-        return maxCount.flatMap { (row, count) -> List(count) { row } }
+        return maxCount.flatMap { (key, count) -> List(count) { firstSeen.getValue(key) } }
     }
 
     /** Groups fills by (ISIN, day, side) into one trade with summed units and weighted-average price. */
@@ -164,7 +194,8 @@ object TradebookImportPlanner {
         isinToSchemeCode: Map<String, String>
     ): TradebookImportPlan {
         val rows = mergeFiles(files)
-        val symbolByIsin = rows.associate { it.isin to it.symbol }
+        // First spelling seen per ISIN, so the preview shows one name for a fund Coin spells two ways.
+        val symbolByIsin = rows.groupBy { it.isin }.mapValues { (_, r) -> r.first().symbol }
         val tradesByIsin = aggregate(rows)
 
         // Resolve each ISIN to a holding first, then plan per holding: a face-value split gives

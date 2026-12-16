@@ -70,6 +70,50 @@ class TradebookImportPlannerTest {
     }
 
     @Test
+    fun overlappingFilesWithTheFundNameInDifferentCaseAreCountedOnce() {
+        // Coin changed how it writes the fund name between downloads; the fill is the same.
+        val exec = "2025-04-02T09:30:06"
+        val upper = row("HDFC SMALL CAP FUND - DIRECT PLAN", "INF179KA1RW5", apr2, "BUY", 12.345, 100.0, exec = exec)
+        val mixed = upper.copy(symbol = "HDFC Small Cap Fund - Direct Plan")
+        val merged = TradebookImportPlanner.mergeFiles(listOf(listOf(upper), listOf(mixed)))
+        assertEquals(1, merged.size)
+    }
+
+    @Test
+    fun fundNamedTwoWaysAcrossOverlappingFilesIsImportedOnce() {
+        val isin = "INF179KA1RW5"
+        val holding = mf(1, "130503", 20.0)
+        fun fill(name: String, date: Long, exec: String, qty: Double) =
+            row(name, isin, date, "BUY", qty, 100.0, exec = exec)
+        // FY24-25 download (upper case) overlaps the later one (mixed case) on the May 9 purchase.
+        val older = listOf(
+            fill("HDFC SMALL CAP FUND - DIRECT PLAN", apr2, "2025-04-02T10:00:00", 12.0),
+            fill("HDFC SMALL CAP FUND - DIRECT PLAN", may9, "2025-05-09T10:00:00", 8.0)
+        )
+        val newer = listOf(
+            fill("HDFC Small Cap Fund - Direct Plan", may9, "2025-05-09T10:00:00", 8.0)
+        )
+        val plan = TradebookImportPlanner.plan(
+            listOf(older, newer), listOf(holding), emptyMap(), mapOf(isin to "130503")
+        )
+
+        val p = plan.holdings.single()
+        assertEquals(listOf(12.0, 8.0), p.newTrades.map { it.units })
+        assertEquals(20.0, p.projectedUnits(replaceExisting = true), 1e-9)
+        assertEquals("one spelling, the first seen", "HDFC SMALL CAP FUND - DIRECT PLAN", p.symbol)
+    }
+
+    @Test
+    fun repeatsWithinAFileAreKeptWhateverTheirName() {
+        val exec = "2025-04-02T09:30:06"
+        val a = row("HDFC SMALL CAP FUND - DIRECT PLAN", "INF179KA1RW5", apr2, "BUY", 1.0, 100.0, exec = exec)
+        val b = a.copy(symbol = "HDFC Small Cap Fund - Direct Plan")
+        // Two fills in one file, then the same period downloaded again.
+        val merged = TradebookImportPlanner.mergeFiles(listOf(listOf(a, b), listOf(b, b)))
+        assertEquals(2, merged.size)
+    }
+
+    @Test
     fun matchesStocksBySymbolIgnoringExchangeSuffix() {
         val holdings = listOf(stock(1, "ACME.NS", 4.0))
         val plan = TradebookImportPlanner.plan(
