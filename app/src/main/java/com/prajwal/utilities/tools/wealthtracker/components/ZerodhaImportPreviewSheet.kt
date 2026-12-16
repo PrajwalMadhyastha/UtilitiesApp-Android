@@ -143,6 +143,26 @@ fun ZerodhaImportPreviewSheet(
                 Spacer(Modifier.height(8.dp))
                 WarningLine("$skippedLines row(s) couldn't be read and were skipped.")
             }
+            if (plan.fileSpans.isNotEmpty()) {
+                val spanFmt = remember { istDateFormat("dd MMM yy") }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "${plan.fileSpans.size} file${if (plan.fileSpans.size == 1) "" else "s"}, trades from: " +
+                        plan.fileSpans.joinToString(" · ") {
+                            "${spanFmt.format(Date(it.fromMillis))} – ${spanFmt.format(Date(it.toMillis))}"
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                plan.gaps.forEach { gap ->
+                    Spacer(Modifier.height(4.dp))
+                    WarningLine(
+                        "No trades in any file from ${spanFmt.format(Date(gap.fromMillis))} to " +
+                            "${spanFmt.format(Date(gap.toMillis))}. If you traded then, add the tradebook for that " +
+                            "period, or holdings will come out short."
+                    )
+                }
+            }
             Spacer(Modifier.height(12.dp))
 
             LazyColumn(
@@ -162,6 +182,7 @@ fun ZerodhaImportPreviewSheet(
                     HoldingPlanCard(
                         plan = p,
                         choice = choice,
+                        hasGaps = plan.gaps.isNotEmpty(),
                         onChoiceChange = { choices[p.holding.id] = it },
                         onAddAdjustment = { adjustmentFor = p }
                     )
@@ -234,6 +255,7 @@ private fun WarningLine(text: String) {
 private fun HoldingPlanCard(
     plan: HoldingImportPlan,
     choice: RowChoice,
+    hasGaps: Boolean,
     onChoiceChange: (RowChoice) -> Unit,
     onAddAdjustment: () -> Unit
 ) {
@@ -294,7 +316,9 @@ private fun HoldingPlanCard(
 
             val from = dateFmt.format(Date(plan.tradebookCoversFromMillis))
             val end = dateFmt.format(Date(plan.tradebookCoversUntilMillis - 1))
-            if (mismatch && !choice.include && hasWork) {
+            val showMismatchHint = mismatch && !choice.include && hasWork
+            val after = plan.entriesAfterTradebook.size
+            if (showMismatchHint) {
                 Text(
                     if (likelyDoubled) {
                         "Not selected because the units differ. Every trade in this tradebook ($from – $end) is already " +
@@ -315,13 +339,15 @@ private fun HoldingPlanCard(
                     } else if (projected > plan.appUnits) {
                         "Not selected because the units differ: the tradebook has trades not yet in the app. " +
                             "Check them, then tick to import."
-                    } else if (choice.replaceExisting && plan.entriesAfterTradebook.isNotEmpty()) {
-                        "Not selected because the units differ: Replace would remove app entries dated after $end, " +
-                            "the tradebook's last trade. If they're trades you made since, untick Replace or pick a " +
-                            "newer tradebook too."
                     } else {
-                        "Not selected because the units differ. Units bought before $from need that year's tradebook, " +
-                            "not a bonus/split. Check them, add a bonus/split, or tick to import anyway."
+                        // The tradebook accounts for fewer units than the app. Unticking Replace isn't the
+                        // fix: replaced entries (like the seeded base BUY) usually already include these trades.
+                        val missingFile = if (hasGaps) "a tradebook is missing (see the gap warning at the top)"
+                        else "a tradebook may be missing (check the file dates at the top)"
+                        "Not selected because the tradebook has ${fmtUnits(plan.appUnits - projected)} fewer units " +
+                            "than the app: $missingFile, or units were bought before $from. Add those tradebooks" +
+                            (if (choice.replaceExisting && after > 0) ", and a newer one if you've traded after $end" else "") +
+                            ". If the difference is a bonus/split, add it below."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -350,8 +376,8 @@ private fun HoldingPlanCard(
                 )
             }
 
-            val after = plan.entriesAfterTradebook.size
-            if (after > 0 && choice.replaceExisting) {
+            // Covered by the mismatch hint when it shows.
+            if (after > 0 && choice.replaceExisting && !showMismatchHint) {
                 Text(
                     "$after of the entries below ${if (after == 1) "is" else "are"} dated after $end, the tradebook's " +
                         "last trade. If you've traded since, import a newer tradebook first, or replacing deletes those trades.",

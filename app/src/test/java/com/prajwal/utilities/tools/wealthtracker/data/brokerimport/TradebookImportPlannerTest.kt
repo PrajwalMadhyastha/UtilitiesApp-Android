@@ -704,4 +704,49 @@ class TradebookImportPlannerTest {
         assertFalse("the new trades are older than the app's entries", plan.includeByDefault)
         assertTrue("the kept bonus may stand in for these units", plan.newTradesPredateKeptBonus)
     }
+
+    @Test
+    fun gapBetweenFilesIsReported() {
+        val dec5 = istMidnight(2019, 12, 5)
+        val jul31 = istMidnight(2020, 7, 31)
+        val y2019 = listOf(
+            row("HDFC SMALL CAP FUND - DIRECT PLAN", "INF1", istMidnight(2019, 6, 25), "BUY", 1.0, 40.0),
+            row("HDFC SMALL CAP FUND - DIRECT PLAN", "INF1", dec5, "BUY", 1.0, 40.0)
+        )
+        val y2020 = listOf(
+            row("EDELWEISS GREATER CHINA", "INF2", jul31, "BUY", 1.0, 30.0),
+            row("EDELWEISS GREATER CHINA", "INF2", istMidnight(2021, 6, 1), "BUY", 1.0, 30.0)
+        )
+        val plan = TradebookImportPlanner.plan(listOf(y2020, y2019), emptyList(), emptyMap(), emptyMap())
+
+        assertEquals(
+            "files sorted by their first trade",
+            listOf(TradeSpan(istMidnight(2019, 6, 25), dec5), TradeSpan(jul31, istMidnight(2021, 6, 1))),
+            plan.fileSpans
+        )
+        assertEquals(listOf(TradeSpan(dec5, jul31)), plan.gaps)
+    }
+
+    @Test
+    fun overlappingOrCloseFilesHaveNoGap() {
+        val a = listOf(row("X", "INF1", istMidnight(2023, 4, 3), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2024, 3, 28), "BUY", 1.0, 10.0))
+        val b = listOf(row("X", "INF1", istMidnight(2024, 3, 1), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2025, 2, 3), "BUY", 1.0, 10.0))
+        // Next file starts a month after b ends: a normal quiet month, not a missing file.
+        val c = listOf(row("X", "INF1", istMidnight(2025, 3, 5), "BUY", 1.0, 10.0))
+        val plan = TradebookImportPlanner.plan(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
+
+        assertEquals(3, plan.fileSpans.size)
+        assertTrue(plan.gaps.isEmpty())
+    }
+
+    @Test
+    fun aFileInsideAnotherDoesNotHideAGap() {
+        // b lies inside a, then c starts long after a ends.
+        val a = listOf(row("X", "INF1", istMidnight(2023, 1, 2), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2023, 12, 1), "BUY", 1.0, 10.0))
+        val b = listOf(row("X", "INF1", istMidnight(2023, 5, 2), "BUY", 1.0, 10.0))
+        val c = listOf(row("X", "INF1", istMidnight(2024, 9, 2), "BUY", 1.0, 10.0))
+        val plan = TradebookImportPlanner.plan(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
+
+        assertEquals(listOf(TradeSpan(istMidnight(2023, 12, 1), istMidnight(2024, 9, 2))), plan.gaps)
+    }
 }

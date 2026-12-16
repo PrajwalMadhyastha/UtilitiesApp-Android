@@ -153,15 +153,45 @@ data class UnmatchedInstrument(
     val matchingHoldings: Int = 0
 )
 
+/** First and last trade day (IST midnight) of a span of trades. */
+data class TradeSpan(val fromMillis: Long, val toMillis: Long)
+
 data class TradebookImportPlan(
     val holdings: List<HoldingImportPlan>,
-    val unmatched: List<UnmatchedInstrument>
+    val unmatched: List<UnmatchedInstrument>,
+    /** Each picked file's first and last trade, sorted by first trade. */
+    val fileSpans: List<TradeSpan> = emptyList(),
+    /**
+     * Stretches longer than [TradebookImportPlanner.GAP_DAYS] with no trade in any picked file.
+     * Usually a tradebook for that period wasn't picked, and holdings will come out short.
+     */
+    val gaps: List<TradeSpan> = emptyList()
 )
 
 object TradebookImportPlanner {
 
     private const val UNITS_TOLERANCE = 0.001 // MF units are quoted to 3 decimals
     private const val DAY_MILLIS = 86_400_000L
+
+    /** A quiet month between files is normal; longer than this, a file is probably missing. */
+    const val GAP_DAYS = 45
+
+    /** Each non-empty file's first and last trade day, sorted by first trade. */
+    fun fileSpans(files: List<List<TradebookRow>>): List<TradeSpan> =
+        files.filter { it.isNotEmpty() }
+            .map { f -> TradeSpan(f.minOf { it.tradeDateMillis }, f.maxOf { it.tradeDateMillis }) }
+            .sortedBy { it.fromMillis }
+
+    /** Stretches between the files' spans longer than [GAP_DAYS] with no trade in any file. */
+    fun gaps(spans: List<TradeSpan>): List<TradeSpan> {
+        val gaps = mutableListOf<TradeSpan>()
+        var coveredUntil = spans.firstOrNull()?.toMillis ?: return gaps
+        for (span in spans.drop(1)) {
+            if (span.fromMillis - coveredUntil > GAP_DAYS * DAY_MILLIS) gaps += TradeSpan(coveredUntil, span.fromMillis)
+            coveredUntil = maxOf(coveredUntil, span.toMillis)
+        }
+        return gaps
+    }
 
     /**
      * What identifies a fill across downloads. The symbol is left out: Coin has written the same
@@ -312,7 +342,9 @@ object TradebookImportPlanner {
 
         return TradebookImportPlan(
             holdings = plans.sortedBy { it.holding.name.ifBlank { it.symbol }.lowercase(Locale.ROOT) },
-            unmatched = unmatched.sortedBy { it.symbol.lowercase(Locale.ROOT) }
+            unmatched = unmatched.sortedBy { it.symbol.lowercase(Locale.ROOT) },
+            fileSpans = fileSpans(files),
+            gaps = gaps(fileSpans(files))
         )
     }
 
