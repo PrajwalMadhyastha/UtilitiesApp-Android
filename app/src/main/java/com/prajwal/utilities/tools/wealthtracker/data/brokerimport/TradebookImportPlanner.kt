@@ -73,9 +73,9 @@ data class HoldingImportPlan(
      * Starts selected when there's something to do and either the result lines up with the app's
      * units, or it's an incremental import: none of the app's entries are replaced, all of them
      * (bonus/split aside) came from earlier tradebook imports, and every new trade is newer than
-     * all of them, so the new trades can't already be counted in them. Entries logged in the app, and the base BUY the app seeds, carry
-     * a time of day and may already include the new trades. Otherwise the owner checks it and
-     * opts in.
+     * all of them, so the new trades can't already be counted in them. Entries logged in the
+     * app, and the base BUY the app seeds, carry a time of day and may already include the new
+     * trades. Otherwise the owner checks it and opts in.
      */
     val includeByDefault: Boolean
         get() = (newTrades.isNotEmpty() || entriesToReplace.isNotEmpty()) &&
@@ -102,6 +102,18 @@ data class HoldingImportPlan(
         newTrades.isNotEmpty() &&
             entriesBeforeTradebook.any { !TradebookImportPlanner.hasImportTimestamp(it.timestamp) } &&
             projectedUnits(replaceExisting, adjustments) > appUnits + UNITS_MATCH_TOLERANCE
+
+    /**
+     * A kept bonus/split is dated after some of the new trades. It may have been added to stand in
+     * for units this (older) file now brings, so importing on top of it would double them: the
+     * owner should delete that bonus/split from the holding first.
+     */
+    val newTradesPredateKeptBonus: Boolean
+        get() = newTrades.any { trade ->
+            existingTransactions.any {
+                TradebookImportPlanner.isBonusOrSplitIn(it, existingTransactions) && it.timestamp > trade.dateMillis
+            }
+        }
 
     /** The app has entries for the holding, and every one bar bonus/split came from a tradebook import. */
     private val appHistoryIsImported: Boolean

@@ -610,6 +610,7 @@ class TradebookImportPlannerTest {
         assertEquals(16.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertTrue(plan.includeByDefault)
         assertFalse("imported history can't already count the new trade", plan.keptHistoryMayDouble(replaceExisting = true))
+        assertFalse("the bonus is older than the new trade", plan.newTradesPredateKeptBonus)
     }
 
     @Test
@@ -701,5 +702,6 @@ class TradebookImportPlannerTest {
         assertTrue(plan.entriesToReplace.isEmpty())
         assertEquals(25.0, plan.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("the new trades are older than the app's entries", plan.includeByDefault)
+        assertTrue("the kept bonus may stand in for these units", plan.newTradesPredateKeptBonus)
     }
 }

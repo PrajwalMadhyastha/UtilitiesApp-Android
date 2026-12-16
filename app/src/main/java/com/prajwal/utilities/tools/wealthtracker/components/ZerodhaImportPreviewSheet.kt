@@ -308,6 +308,10 @@ private fun HoldingPlanCard(
                         "Not selected because the units differ: the app's entries from before $from are kept, and " +
                             "they may already include these trades. Pick the earlier years' tradebooks too, so " +
                             "those entries are checked, rather than ticking this."
+                    } else if (projected > plan.appUnits && plan.newTradesPredateKeptBonus) {
+                        "Not selected because the units differ: these trades are older than a bonus/split in the " +
+                            "app, which may stand in for them. If it does, delete that bonus/split from the holding " +
+                            "first, then import again. If it's a real bonus/split, tick to import."
                     } else if (projected > plan.appUnits) {
                         "Not selected because the units differ: the tradebook has trades not yet in the app. " +
                             "Check them, then tick to import."
