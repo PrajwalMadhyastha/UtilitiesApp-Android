@@ -46,6 +46,11 @@ data class HoldingImportPlan(
      * most 365 days, so these are usually earlier years' trades: they're kept, never replaced.
      */
     val entriesBeforeTradebook: List<TransactionEntity>,
+    /**
+     * Entries an earlier tradebook import wrote after this file's last day: trades from a newer
+     * file. Kept, never replaced, so importing an older year's file alone can't delete them.
+     */
+    val entriesKeptAfterTradebook: List<TransactionEntity>,
     /** Start (IST midnight) of the first day the tradebook has a trade for this holding. */
     val tradebookCoversFromMillis: Long,
     /** End (exclusive, IST) of the last day the tradebook covers for this holding. */
@@ -259,9 +264,12 @@ object TradebookImportPlanner {
             // IST has no DST, so the raw offset turns an IST day number back into UTC millis.
             val coversFrom = istDay(trades.first().dateMillis) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
             val coversUntil = (istDay(trades.last().dateMillis) + 1) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
-            val (entriesToReplace, entriesBefore) = unconsumed
-                .filterNot { isBonusOrSplitIn(it, existing) }
-                .partition { it.timestamp >= coversFrom }
+            val own = unconsumed.filterNot { isBonusOrSplitIn(it, existing) }
+            val entriesBefore = own.filter { it.timestamp < coversFrom }
+            // Trades an earlier import wrote after this file ends belong to another (newer) file:
+            // keep them. Hand entries and the seeded base BUY there are still replaced.
+            val keptAfter = own.filter { it.timestamp >= coversUntil && hasImportTimestamp(it.timestamp) }
+            val entriesToReplace = own - entriesBefore.toSet() - keptAfter.toSet()
 
             plans += HoldingImportPlan(
                 holding = holding,
@@ -272,6 +280,7 @@ object TradebookImportPlanner {
                 existingTransactions = existing,
                 entriesToReplace = entriesToReplace,
                 entriesBeforeTradebook = entriesBefore,
+                entriesKeptAfterTradebook = keptAfter,
                 tradebookCoversFromMillis = coversFrom,
                 tradebookCoversUntilMillis = coversUntil
             )

@@ -97,7 +97,13 @@ fun ZerodhaImportPreviewSheet(
         BonusSplitDialog(
             holdingName = p.holding.name.ifBlank { p.symbol },
             // A likely double import needs its extra entries replaced, not topping up: don't suggest units.
-            suggestedUnits = if (missing > 0 && !p.mayBeDoubleImported(choice.replaceExisting, choice.adjustments)) missing else 0.0,
+            // Nor when replacing entries newer than the file causes the shortfall: those may be real
+            // trades the file predates, and a bonus would paper over deleting them.
+            suggestedUnits = if (
+                missing > 0 &&
+                !p.mayBeDoubleImported(choice.replaceExisting, choice.adjustments) &&
+                !(choice.replaceExisting && p.entriesAfterTradebook.isNotEmpty())
+            ) missing else 0.0,
             onDismiss = { adjustmentFor = null },
             onAdd = { trade ->
                 val adjustments = choice.adjustments + trade
@@ -307,6 +313,10 @@ private fun HoldingPlanCard(
                     } else if (projected > plan.appUnits) {
                         "Not selected because the units differ: the tradebook has trades not yet in the app. " +
                             "Check them, then tick to import."
+                    } else if (choice.replaceExisting && plan.entriesAfterTradebook.isNotEmpty()) {
+                        "Not selected because the units differ: Replace would remove app entries dated after $end, " +
+                            "the tradebook's last trade. If they're trades you made since, untick Replace or pick a " +
+                            "newer tradebook too."
                     } else {
                         "Not selected because the units differ. Units bought before $from need that year's tradebook, " +
                             "not a bonus/split. Check them, add a bonus/split, or tick to import anyway."
@@ -322,6 +332,16 @@ private fun HoldingPlanCard(
                 Text(
                     "$n app entr${if (n == 1) "y" else "ies"} before $from kept: this tradebook starts on $from. " +
                         "To check older years too, pick every year's tradebook together.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, top = 2.dp)
+                )
+            }
+
+            if (plan.entriesKeptAfterTradebook.isNotEmpty() && hasWork) {
+                val n = plan.entriesKeptAfterTradebook.size
+                Text(
+                    "$n imported trade${if (n == 1) "" else "s"} after $end kept: they came from a newer tradebook.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 12.dp, top = 2.dp)

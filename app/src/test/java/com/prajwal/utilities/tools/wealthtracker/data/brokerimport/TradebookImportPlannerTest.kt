@@ -645,4 +645,42 @@ class TradebookImportPlannerTest {
         assertTrue(plan.entriesToReplace.isEmpty())
         assertEquals(20.0, plan.projectedUnits(replaceExisting = true), 1e-9)
     }
+
+    @Test
+    fun olderYearFileOnItsOwnKeepsNewerImportedTrades() {
+        // FY24 (Apr 2023) and FY25 (Apr + May 2025) were imported before: 4 + 10 + 5 = 19 units.
+        // The owner now picks only the FY24 file. The FY25 entries came from an import and are
+        // dated after this file ends, so they're kept, not replaced.
+        val holding = stock(1, "ACME", 19.0)
+        val fy24 = tx(1, 1, istMidnight(2023, 4, 3), 4.0, 70.0)
+        val fy25a = tx(2, 1, apr2, 10.0, 90.0)
+        val fy25b = tx(3, 1, may9, 5.0, 120.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", istMidnight(2023, 4, 3), "BUY", 4.0, 70.0))),
+            listOf(holding), mapOf(1 to listOf(fy24, fy25a, fy25b)), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.newTrades.isEmpty())
+        assertTrue("imported trades after the file are kept", plan.entriesToReplace.isEmpty())
+        assertEquals(listOf(fy25a, fy25b), plan.entriesKeptAfterTradebook)
+        assertEquals(19.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("nothing to do", plan.includeByDefault)
+    }
+
+    @Test
+    fun seededBuyAfterTheFileIsStillReplacedAlongsideKeptImports() {
+        // An imported FY25 buy plus a later hand-made seed: only the seed is replaced.
+        val holding = stock(1, "ACME", 25.0)
+        val imported = tx(1, 1, may9, 5.0, 120.0)
+        val seeded = tx(2, 1, istMidnight(2026, 1, 10) + 14 * hour, 20.0, 100.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", apr2, "BUY", 20.0, 90.0))),
+            listOf(holding), mapOf(1 to listOf(imported, seeded)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(listOf(seeded), plan.entriesToReplace)
+        assertEquals(listOf(imported), plan.entriesKeptAfterTradebook)
+        assertEquals(25.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
+    }
 }
