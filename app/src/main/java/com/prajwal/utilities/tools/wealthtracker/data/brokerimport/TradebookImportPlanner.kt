@@ -34,12 +34,19 @@ data class HoldingImportPlan(
     val duplicateTradesSkipped: Int,
     val existingTransactions: List<TransactionEntity>,
     /**
-     * The app's own entries that the tradebook doesn't account for: the seeded "Day Zero" BUY,
-     * in-app top-ups and sells, hand entries on other dates. For a Zerodha holding the tradebook
-     * is the full history, so these are replaced by it. Bonus/split (₹0 BUY) entries are never
-     * listed here: the tradebook doesn't contain them.
+     * The app's own entries, from the tradebook's first day on, that it doesn't account for: the
+     * seeded "Day Zero" BUY, in-app top-ups and sells, hand entries on other dates. From its first
+     * trade on, the tradebook is the holding's history, so these are replaced by it. Bonus/split
+     * (₹0 BUY) entries are never listed here: the tradebook doesn't contain them.
      */
     val entriesToReplace: List<TransactionEntity>,
+    /**
+     * The app's own entries dated before the tradebook's first day. A Console download covers at
+     * most 365 days, so these are usually earlier years' trades: they're kept, never replaced.
+     */
+    val entriesBeforeTradebook: List<TransactionEntity>,
+    /** Start (IST midnight) of the first day the tradebook has a trade for this holding. */
+    val tradebookCoversFromMillis: Long,
     /** End (exclusive, IST) of the last day the tradebook covers for this holding. */
     val tradebookCoversUntilMillis: Long
 ) {
@@ -194,7 +201,12 @@ object TradebookImportPlanner {
                 }
             }
 
-            val entriesToReplace = unconsumed.filterNot { TransactionLedger.isBonusOrSplit(it) }
+            // IST has no DST, so the raw offset turns an IST day number back into UTC millis.
+            val coversFrom = istDay(trades.first().dateMillis) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
+            val coversUntil = (istDay(trades.last().dateMillis) + 1) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
+            val (entriesToReplace, entriesBefore) = unconsumed
+                .filterNot { TransactionLedger.isBonusOrSplit(it) }
+                .partition { it.timestamp >= coversFrom }
 
             plans += HoldingImportPlan(
                 holding = holding,
@@ -204,9 +216,9 @@ object TradebookImportPlanner {
                 duplicateTradesSkipped = duplicates,
                 existingTransactions = existing,
                 entriesToReplace = entriesToReplace,
-                // IST has no DST, so the raw offset turns the IST day number back into UTC millis.
-                tradebookCoversUntilMillis = (istDay(trades.last().dateMillis) + 1) * DAY_MILLIS -
-                    ZerodhaTradebookParser.IST.rawOffset
+                entriesBeforeTradebook = entriesBefore,
+                tradebookCoversFromMillis = coversFrom,
+                tradebookCoversUntilMillis = coversUntil
             )
         }
 

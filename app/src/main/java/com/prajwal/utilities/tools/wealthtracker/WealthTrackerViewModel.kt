@@ -1009,18 +1009,21 @@ class WealthTrackerViewModel(
         _zerodhaImport.value = ZerodhaImportState.Loading("Importing trades…")
         viewModelScope.launch(Dispatchers.IO) {
             var trades = 0
+            var replaced = 0
             var holdingsUpdated = 0
             try {
                 for (selection in selections) {
                     val plan = preview.plan.holdings.firstOrNull { it.holding.id == selection.holdingId } ?: continue
                     val holdingId = plan.holding.id
                     val toInsert = (plan.newTrades + selection.adjustments).map { it.toEntity(holdingId) }
+                    val toRemove = if (selection.replaceExisting) plan.entriesToReplace else emptyList()
                     repository.applyImportForHolding(
                         holdingId = holdingId,
-                        removeTransactions = if (selection.replaceExisting) plan.entriesToReplace else emptyList(),
+                        removeTransactions = toRemove,
                         newTransactions = toInsert
                     )
                     trades += toInsert.size
+                    replaced += toRemove.size
                     holdingsUpdated++
 
                     val after = repository.getHoldingById(holdingId)?.unitsHeld ?: 0.0
@@ -1031,14 +1034,15 @@ class WealthTrackerViewModel(
                         )
                     }
                 }
-                val msg = "Imported $trades trade(s) into $holdingsUpdated holding(s)"
+                val msg = "Imported $trades trade(s) into $holdingsUpdated holding(s)" +
+                    if (replaced > 0) ", replacing $replaced app entr${if (replaced == 1) "y" else "ies"}" else ""
                 com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log("I", "Zerodha import: $msg")
                 _zerodhaImport.value = ZerodhaImportState.Done(msg)
                 syncPricesNow()
             } catch (e: Exception) {
                 Log.e("WealthTracker", "Zerodha import failed", e)
                 _zerodhaImport.value = ZerodhaImportState.Failed(
-                    "Import stopped after $trades trade(s): ${e.message}"
+                    "Import stopped after $trades trade(s) and $replaced replaced entr${if (replaced == 1) "y" else "ies"}: ${e.message}"
                 )
             }
         }

@@ -67,8 +67,9 @@ private fun istDateFormat(pattern: String) =
 
 /**
  * Shows what a Zerodha tradebook import will do, per holding, before anything is written.
- * The user picks holdings, whether to drop the synthetic opening entry, and adds bonus/split
- * adjustments (zero-cost BUYs) where the units don't line up.
+ * The user picks holdings, whether to replace the app's own entries from the tradebook's first day
+ * on (earlier ones are always kept), and adds bonus/split adjustments (zero-cost BUYs) where the
+ * units don't line up.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -284,25 +285,41 @@ private fun HoldingPlanCard(
                 }
             }
 
+            val from = dateFmt.format(Date(plan.tradebookCoversFromMillis))
+            val end = dateFmt.format(Date(plan.tradebookCoversUntilMillis - 1))
             if (mismatch && !choice.include && hasWork) {
                 Text(
                     if (likelyDoubled) {
-                        val extra = fmtUnits(plan.appUnits - projected)
-                        val after = plan.entriesAfterTradebook.size
-                        if (after == 0) {
-                            "Not selected because the units differ. Every tradebook trade is already in the app, so the extra " +
-                                "$extra units are probably from an earlier double import. " +
-                                "Tick to replace the entries below and clean it up."
-                        } else {
-                            val end = dateFmt.format(Date(plan.tradebookCoversUntilMillis - 1))
-                            "Not selected because the units differ. Every trade in this tradebook (up to $end) is already in " +
-                                "the app, but the app has $extra more units. $after of the entries below " +
-                                "${if (after == 1) "is" else "are"} dated after $end: if you traded since then, import a newer " +
-                                "tradebook first. Otherwise they're probably from an earlier double import: tick to replace them."
-                        }
+                        "Not selected because the units differ. Every trade in this tradebook ($from – $end) is already " +
+                            "in the app, but the app has ${fmtUnits(plan.appUnits - projected)} more units. If you bought " +
+                            "any before $from, pick those years' tradebooks too. Otherwise they're probably from an " +
+                            "earlier double import: tick to replace the entries below."
                     } else {
-                        "Not selected because the units differ. Check them, add a bonus/split, or tick to import anyway."
+                        "Not selected because the units differ. Units bought before $from need that year's tradebook, " +
+                            "not a bonus/split. Check them, add a bonus/split, or tick to import anyway."
                     },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, top = 2.dp)
+                )
+            }
+
+            if (plan.entriesBeforeTradebook.isNotEmpty() && hasWork) {
+                val n = plan.entriesBeforeTradebook.size
+                Text(
+                    "$n app entr${if (n == 1) "y" else "ies"} before $from kept: this tradebook starts on $from. " +
+                        "To check older years too, pick every year's tradebook together.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 12.dp, top = 2.dp)
+                )
+            }
+
+            val after = plan.entriesAfterTradebook.size
+            if (after > 0 && choice.replaceExisting) {
+                Text(
+                    "$after of the entries below ${if (after == 1) "is" else "are"} dated after $end, the tradebook's " +
+                        "last trade. If you've traded since, import a newer tradebook first, or replacing deletes those trades.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 12.dp, top = 2.dp)

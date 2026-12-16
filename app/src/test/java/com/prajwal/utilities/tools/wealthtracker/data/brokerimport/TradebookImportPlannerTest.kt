@@ -424,4 +424,42 @@ class TradebookImportPlannerTest {
         assertFalse("nothing to do, so unticked", second.includeByDefault)
         assertFalse(second.mayBeDoubleImported(replaceExisting = true))
     }
+
+    @Test
+    fun laterYearFileOnItsOwnKeepsEarlierYears() {
+        // Correctly imported from FY23 (10) and FY25 (5) = 15 units; the owner re-imports only FY25.
+        val holding = stock(1, "ACME", 15.0)
+        val fy23 = tx(1, 1, istMidnight(2023, 6, 1), 10.0, 80.0)
+        val fy25 = tx(2, 1, may9, 5.0, 120.0)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", may9, "BUY", 5.0, 120.0))),
+            listOf(holding), mapOf(1 to listOf(fy23, fy25)), emptyMap()
+        ).holdings.single()
+
+        assertTrue(plan.newTrades.isEmpty())
+        assertTrue("the file doesn't cover 2023, so the 2023 buy isn't replaced", plan.entriesToReplace.isEmpty())
+        assertEquals(listOf(fy23), plan.entriesBeforeTradebook)
+        assertEquals(15.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertFalse("nothing to do", plan.includeByDefault)
+        assertFalse(plan.mayBeDoubleImported(replaceExisting = true))
+    }
+
+    @Test
+    fun newMonthFileAddsItsTradeOnTopOfEarlierHistory() {
+        // 15 units from earlier years; the new file only has a Jun 2025 buy of 2.
+        val holding = stock(1, "ACME", 17.0)
+        val fy23 = tx(1, 1, istMidnight(2023, 6, 1), 10.0, 80.0)
+        val fy25 = tx(2, 1, may9, 5.0, 120.0)
+        val jun = istMidnight(2025, 6, 12)
+        val plan = TradebookImportPlanner.plan(
+            listOf(listOf(row("ACME", "INE1", jun, "BUY", 2.0, 130.0))),
+            listOf(holding), mapOf(1 to listOf(fy23, fy25)), emptyMap()
+        ).holdings.single()
+
+        assertEquals(1, plan.newTrades.size)
+        assertTrue("earlier years stay", plan.entriesToReplace.isEmpty())
+        assertEquals(listOf(fy23, fy25), plan.entriesBeforeTradebook)
+        assertEquals(17.0, plan.projectedUnits(replaceExisting = true), 1e-9)
+        assertTrue(plan.includeByDefault)
+    }
 }
