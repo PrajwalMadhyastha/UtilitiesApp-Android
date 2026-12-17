@@ -1071,7 +1071,9 @@ class WealthTrackerViewModel(
                 val details = report.lineDetails(preview.files, preview.plan)
                 val written = contentResolver.openOutputStream(uri)?.use { it.write(report.toCsv(details).toByteArray()) }
                 com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log(
-                    "I", "Zerodha import details exported: ${details.size} line(s)"
+                    if (written != null) "I" else "W",
+                    if (written != null) "Zerodha import details exported: ${details.size} line(s)"
+                    else "Zerodha import details: couldn't open the chosen file for writing"
                 )
                 withContext(Dispatchers.Main) { onComplete(written != null) }
             } catch (e: Exception) {

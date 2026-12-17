@@ -152,6 +152,19 @@ class ImportDetailsReportTest {
     }
 
     @Test
+    fun faceValueSplitIsinsWithEqualTradesOnTheSameDayAreTracedByIsin() {
+        // Same day, side and units under both ISINs; the app already has one of them.
+        val f = file(
+            "split.csv",
+            "ACME,INE_OLD,02/04/25,NSE,EQ,EQ,buy,FALSE,5,500,1,1,2025-04-02T10:00:00",
+            "ACME,INE_NEW,02/04/25,NSE,EQ,EQ,buy,FALSE,5,110,1,1,2025-04-02T15:00:00"
+        )
+        val existing = mapOf(1 to listOf(tx(1, 1, istMidnight(2025, 4, 2) + 12 * hour, 5.0, 500.0)))
+        val d = details(listOf(f), listOf(stock(1, "ACME", 10.0)), existing)
+        assertEquals(listOf(LineOutcome.ALREADY_IN_APP, LineOutcome.NEW_TRADE), d.map { it.outcome })
+    }
+
+    @Test
     fun csvHasTheHeaderAndQuotesNamesWithCommasAndQuotes() {
         val f = file(
             "Tradebook, \"MF\".csv",

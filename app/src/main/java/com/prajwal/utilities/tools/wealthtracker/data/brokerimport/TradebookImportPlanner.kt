@@ -55,8 +55,14 @@ data class HoldingImportPlan(
     val tradebookCoversFromMillis: Long,
     /** End (exclusive, IST) of the last day the tradebook covers for this holding. */
     val tradebookCoversUntilMillis: Long,
-    /** Tradebook trades the app already has (one entry, or same-day entries adding up to it). */
-    val matchedTrades: List<PlannedTrade> = emptyList()
+    /**
+     * Tradebook trades the app already has (one entry, or same-day entries adding up to it), by
+     * ISIN. With two ISINs (face-value split) one day can have equal trades under each, so the
+     * import details export needs the ISIN to tell them apart.
+     */
+    val matchedTradesByIsin: Map<String, List<PlannedTrade>> = emptyMap(),
+    /** [newTrades] by ISIN, for the same reason. */
+    val newTradesByIsin: Map<String, List<PlannedTrade>> = emptyMap()
 ) {
     val appUnits: Double get() = holding.unitsHeld
 
@@ -287,13 +293,15 @@ object TradebookImportPlanner {
         val plans = mutableListOf<HoldingImportPlan>()
         for ((holdingId, isins) in byHolding) {
             val holding = holdings.first { it.id == holdingId }
-            val trades = isins.flatMap { tradesByIsin.getValue(it) }.sortedBy { it.dateMillis }
+            val trades = isins.flatMap { isin -> tradesByIsin.getValue(isin).map { isin to it } }
+                .sortedBy { it.second.dateMillis }
 
             val existing = existingTxs[holding.id].orEmpty().sortedBy { it.timestamp }
             val unconsumed = existing.toMutableList()
             val newTrades = mutableListOf<PlannedTrade>()
-            val matchedTrades = mutableListOf<PlannedTrade>()
-            for (trade in trades) {
+            val matchedByIsin = linkedMapOf<String, MutableList<PlannedTrade>>()
+            val newByIsin = linkedMapOf<String, MutableList<PlannedTrade>>()
+            for ((isin, trade) in trades) {
                 val match = unconsumed.firstOrNull { tx ->
                     tx.type == trade.type &&
                         istDay(tx.timestamp) == istDay(trade.dateMillis) &&
@@ -301,7 +309,7 @@ object TradebookImportPlanner {
                 }
                 if (match != null) {
                     unconsumed.remove(match)
-                    matchedTrades += trade
+                    matchedByIsin.getOrPut(isin) { mutableListOf() } += trade
                     continue
                 }
                 // The owner may have logged one tradebook day as several entries (e.g. 1 + 15
@@ -311,15 +319,16 @@ object TradebookImportPlanner {
                 }
                 if (sameDay.size > 1 && abs(sameDay.sumOf { it.units } - trade.units) < UNITS_TOLERANCE) {
                     unconsumed.removeAll(sameDay)
-                    matchedTrades += trade
+                    matchedByIsin.getOrPut(isin) { mutableListOf() } += trade
                 } else {
                     newTrades += trade
+                    newByIsin.getOrPut(isin) { mutableListOf() } += trade
                 }
             }
 
             // IST has no DST, so the raw offset turns an IST day number back into UTC millis.
-            val coversFrom = istDay(trades.first().dateMillis) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
-            val coversUntil = (istDay(trades.last().dateMillis) + 1) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
+            val coversFrom = istDay(trades.first().second.dateMillis) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
+            val coversUntil = (istDay(trades.last().second.dateMillis) + 1) * DAY_MILLIS - ZerodhaTradebookParser.IST.rawOffset
             val own = unconsumed.filterNot { isBonusOrSplitIn(it, existing) }
             val entriesBefore = own.filter { it.timestamp < coversFrom }
             // Trades an earlier import wrote after this file ends belong to another (newer) file:
@@ -332,14 +341,15 @@ object TradebookImportPlanner {
                 symbol = symbolByIsin.getValue(isins.first()),
                 isins = isins,
                 newTrades = newTrades,
-                duplicateTradesSkipped = matchedTrades.size,
+                duplicateTradesSkipped = matchedByIsin.values.sumOf { it.size },
                 existingTransactions = existing,
                 entriesToReplace = entriesToReplace,
                 entriesBeforeTradebook = entriesBefore,
                 entriesKeptAfterTradebook = keptAfter,
                 tradebookCoversFromMillis = coversFrom,
                 tradebookCoversUntilMillis = coversUntil,
-                matchedTrades = matchedTrades
+                matchedTradesByIsin = matchedByIsin,
+                newTradesByIsin = newByIsin
             )
         }
 

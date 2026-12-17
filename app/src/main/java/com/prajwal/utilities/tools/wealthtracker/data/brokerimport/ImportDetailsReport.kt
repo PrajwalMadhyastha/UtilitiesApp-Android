@@ -115,15 +115,15 @@ object ImportDetailsReport {
                 val combined = if (fills > 1) {
                     "combined with ${fills - 1} other fill(s) into one ${trade.type} of ${units(trade.units)} units; "
                 } else ""
-                fun List<PlannedTrade>.has() = any {
+                fun Map<String, List<PlannedTrade>>.has() = get(row.isin).orEmpty().any {
                     it.dateMillis == trade.dateMillis && it.type == trade.type && abs(it.units - trade.units) < UNITS_TOLERANCE
                 }
                 out += when {
-                    holdingPlan.newTrades.has() -> detail(
+                    holdingPlan.newTradesByIsin.has() -> detail(
                         holdingPlan.displayName(), LineOutcome.NEW_TRADE,
                         "${combined}written only if the holding is ticked"
                     )
-                    holdingPlan.matchedTrades.has() -> detail(
+                    holdingPlan.matchedTradesByIsin.has() -> detail(
                         holdingPlan.displayName(), LineOutcome.ALREADY_IN_APP,
                         "${combined}the app already has this day's ${trade.type} of ${units(trade.units)} units"
                     )

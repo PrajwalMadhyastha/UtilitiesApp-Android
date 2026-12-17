@@ -39,6 +39,29 @@ class TradebookImportPlannerTest {
     private fun tx(id: Int, holdingId: Int, ts: Long, units: Double, price: Double, type: String = TransactionType.BUY) =
         TransactionEntity(id = id, holdingId = holdingId, timestamp = ts, units = units, pricePerUnit = price, type = type)
 
+    /**
+     * Runs the planner, then checks the import details export against every scenario here: each
+     * line gets exactly one outcome and none falls through as untraced.
+     */
+    private fun planTraced(
+        files: List<List<TradebookRow>>,
+        holdings: List<HoldingEntity>,
+        existingTxs: Map<Int, List<TransactionEntity>>,
+        isinToSchemeCode: Map<String, String>
+    ): TradebookImportPlan {
+        val plan = TradebookImportPlanner.plan(files, holdings, existingTxs, isinToSchemeCode)
+        val traced = files.mapIndexed { fi, rows ->
+            TradebookFile(
+                "file$fi.csv",
+                TradebookParseResult(rows, rows.mapIndexed { i, r -> TradebookLine(i + 2, emptyMap(), r, null) })
+            )
+        }
+        val details = ImportDetailsReport.lineDetails(traced, plan)
+        assertEquals(files.sumOf { it.size }, details.size)
+        assertTrue(details.toString(), details.none { it.detail == ImportDetailsReport.NOT_TRACED })
+        return plan
+    }
+
     @Test
     fun partialFillsOnOneDayBecomeOneTradeAtWeightedPrice() {
         val rows = listOf(
@@ -93,7 +116,7 @@ class TradebookImportPlannerTest {
         val newer = listOf(
             fill("HDFC Small Cap Fund - Direct Plan", may9, "2025-05-09T10:00:00", 8.0)
         )
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(older, newer), listOf(holding), emptyMap(), mapOf(isin to "130503")
         )
 
@@ -116,7 +139,7 @@ class TradebookImportPlannerTest {
     @Test
     fun matchesStocksBySymbolIgnoringExchangeSuffix() {
         val holdings = listOf(stock(1, "ACME.NS", 4.0))
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", apr2, "BUY", 4.0, 100.0))),
             holdings, emptyMap(), emptyMap()
         )
@@ -127,7 +150,7 @@ class TradebookImportPlannerTest {
     @Test
     fun matchesMutualFundsByIsinToSchemeCode() {
         val holdings = listOf(mf(7, "123456", 12.345))
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("SAMPLE FUND - DIRECT PLAN", "INF9", apr2, "BUY", 12.345, 10.0))),
             holdings, emptyMap(), mapOf("INF9" to "123456")
         )
@@ -136,7 +159,7 @@ class TradebookImportPlannerTest {
 
     @Test
     fun unmatchedIsinsAreListedNotPlanned() {
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("SOLDOFF", "INE2", apr2, "BUY", 3.0, 100.0),
                 row("SOLDOFF", "INE2", may9, "SELL", 3.0, 120.0)
@@ -151,7 +174,7 @@ class TradebookImportPlannerTest {
     fun loneSeededEntryIsReplaced() {
         val holding = stock(1, "ACME", 20.0)
         val seeded = tx(10, 1, istMidnight(2026, 6, 1) + 5 * hour, 20.0, 100.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 4.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 16.0, 105.0)
@@ -172,7 +195,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 25.0)
         val seeded = tx(10, 1, istMidnight(2026, 1, 1) + 14 * hour, 20.0, 100.0)
         val handEntered = tx(11, 1, istMidnight(2026, 3, 1) + 14 * hour, 5.0, 120.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 20.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 5.0, 118.0)
@@ -193,7 +216,7 @@ class TradebookImportPlannerTest {
             tx(1, 1, apr2 + 11 * hour, 4.0, 100.0),
             tx(2, 1, may9, 12.0, 105.0)
         )
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 4.0, 100.2),
                 row("ACME", "INE1", may9, "BUY", 12.0, 105.0)
@@ -203,7 +226,7 @@ class TradebookImportPlannerTest {
 
         assertTrue(plan.newTrades.isEmpty())
         assertEquals(2, plan.duplicateTradesSkipped)
-        assertEquals(plan.duplicateTradesSkipped, plan.matchedTrades.size)
+        assertEquals(plan.duplicateTradesSkipped, plan.matchedTradesByIsin.values.sumOf { it.size })
         assertTrue("everything matched, so nothing to replace", plan.entriesToReplace.isEmpty())
         assertFalse("up to date, nothing to do", plan.includeByDefault)
     }
@@ -213,7 +236,7 @@ class TradebookImportPlannerTest {
         // App says 20 units; tradebook only has the original 10 (a 1:1 bonus isn't in the tradebook)
         val holding = stock(1, "ACME", 20.0)
         val seeded = tx(10, 1, istMidnight(2026, 6, 1) + 14 * hour, 20.0, 50.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", apr2, "BUY", 10.0, 100.0))),
             listOf(holding), mapOf(1 to listOf(seeded)), emptyMap()
         ).holdings.single()
@@ -233,7 +256,7 @@ class TradebookImportPlannerTest {
         // The app holds 55. The tradebook nets 15, so a single +40 bonus/split fixes it.
         val holding = stock(1, "ACME", 55.0)
         val seeded = tx(10, 1, istMidnight(2026, 6, 1) + 14 * hour, 55.0, 20.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE_OLD", apr2, "BUY", 10.0, 500.0),
                 row("ACME", "INE_NEW", may9, "BUY", 5.0, 110.0)
@@ -253,7 +276,7 @@ class TradebookImportPlannerTest {
     fun sameDayBuyIsAppliedBeforeSell() {
         // Bought 10 and sold 4 on the holding's first day: 6 must remain whatever the input order.
         val holding = stock(1, "ACME", 6.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "SELL", 4.0, 110.0),
                 row("ACME", "INE1", apr2, "BUY", 10.0, 100.0)
@@ -271,7 +294,7 @@ class TradebookImportPlannerTest {
     fun isinMatchingTwoHoldingsIsSkippedAsAmbiguous() {
         // Same fund kept as two holdings (e.g. one per platform): don't guess which gets the trades.
         val holdings = listOf(mf(1, "123456", 10.0), mf(2, "123456", 5.0))
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("SAMPLE FUND", "INF9", apr2, "BUY", 10.0, 10.0))),
             holdings, emptyMap(), mapOf("INF9" to "123456")
         )
@@ -287,7 +310,7 @@ class TradebookImportPlannerTest {
             tx(1, 1, may9 + 10 * hour, 1.0, 300.0),
             tx(2, 1, may9 + 11 * hour, 15.0, 298.0)
         )
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", may9, "BUY", 1.0, 300.0),
                 row("ACME", "INE1", may9, "BUY", 15.0, 298.0)
@@ -297,7 +320,7 @@ class TradebookImportPlannerTest {
 
         assertTrue(plan.newTrades.isEmpty())
         assertEquals(1, plan.duplicateTradesSkipped)
-        assertEquals(plan.duplicateTradesSkipped, plan.matchedTrades.size)
+        assertEquals(plan.duplicateTradesSkipped, plan.matchedTradesByIsin.values.sumOf { it.size })
     }
 
     @Test
@@ -307,14 +330,14 @@ class TradebookImportPlannerTest {
             tx(1, 1, may9 + 10 * hour, 1.0, 300.0),
             tx(2, 1, may9 + 11 * hour, 2.0, 298.0)
         )
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", may9, "BUY", 16.0, 298.0))),
             listOf(holding), mapOf(1 to existing), emptyMap()
         ).holdings.single()
 
         assertEquals(1, plan.newTrades.size)
         assertEquals(0, plan.duplicateTradesSkipped)
-        assertEquals(plan.duplicateTradesSkipped, plan.matchedTrades.size)
+        assertEquals(plan.duplicateTradesSkipped, plan.matchedTradesByIsin.values.sumOf { it.size })
     }
 
     // ---- Regression: wealth-zerodha-import-doubles ----
@@ -326,7 +349,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 15.0)
         val seeded = tx(1, 1, istMidnight(2026, 1, 10) + 14 * hour, 10.0, 100.0)
         val topUp = tx(2, 1, istMidnight(2026, 3, 3) + 19 * hour, 5.0, 100.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
@@ -344,7 +367,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 15.0)
         val seeded = tx(1, 1, istMidnight(2025, 11, 1) + 9 * hour, 20.0, 100.0)
         val sell = tx(2, 1, istMidnight(2026, 2, 1) + 9 * hour, 5.0, 130.0, TransactionType.SELL)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 20.0, 90.0),
                 row("ACME", "INE1", istMidnight(2025, 12, 15), "SELL", 5.0, 125.0)
@@ -363,7 +386,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 20.0)
         val seeded = tx(1, 1, istMidnight(2026, 1, 1) + 14 * hour, 10.0, 100.0)
         val bonus = tx(2, 1, istMidnight(2026, 2, 1), 10.0, 0.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", apr2, "BUY", 10.0, 90.0))),
             listOf(holding), mapOf(1 to listOf(seeded, bonus)), emptyMap()
         ).holdings.single()
@@ -381,7 +404,7 @@ class TradebookImportPlannerTest {
         val topUp = tx(2, 1, istMidnight(2026, 3, 3) + 19 * hour, 5.0, 100.0)
         val importedA = tx(3, 1, apr2, 10.0, 90.0)
         val importedB = tx(4, 1, may9, 5.0, 120.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
@@ -405,7 +428,7 @@ class TradebookImportPlannerTest {
         val importedA = tx(1, 1, apr2, 10.0, 90.0)
         val importedB = tx(2, 1, may9, 5.0, 120.0)
         val laterBuy = tx(3, 1, istMidnight(2025, 6, 20) + 10 * hour, 5.0, 130.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
@@ -426,7 +449,7 @@ class TradebookImportPlannerTest {
         val importedA = tx(1, 1, apr2, 10.0, 90.0)
         val importedB = tx(2, 1, may9, 5.0, 120.0)
         val handB = tx(3, 1, may9 + 19 * hour, 5.0, 120.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
@@ -451,7 +474,7 @@ class TradebookImportPlannerTest {
         val topUp = tx(2, 1, istMidnight(2026, 3, 3) + 19 * hour, 2.0, 100.0)
         // Recorded after the seeded BUY: a bonus needs shares before it (see isBonusOrSplitIn).
         val bonus = tx(3, 1, istMidnight(2026, 2, 1), 12.0, 0.0)
-        val first = TradebookImportPlanner.plan(
+        val first = planTraced(
             listOf(trades), listOf(stock(1, "ACME", 24.0)), mapOf(1 to listOf(seeded, topUp, bonus)), emptyMap()
         ).holdings.single()
         assertEquals(listOf(seeded, topUp), first.entriesToReplace)
@@ -462,12 +485,12 @@ class TradebookImportPlannerTest {
         val units = first.projectedUnits(replaceExisting = true)
         assertEquals(24.0, units, 1e-9)
 
-        val second = TradebookImportPlanner.plan(
+        val second = planTraced(
             listOf(trades), listOf(stock(1, "ACME", units)), mapOf(1 to ledger), emptyMap()
         ).holdings.single()
         assertTrue(second.newTrades.isEmpty())
         assertEquals(3, second.duplicateTradesSkipped)
-        assertEquals(second.duplicateTradesSkipped, second.matchedTrades.size)
+        assertEquals(second.duplicateTradesSkipped, second.matchedTradesByIsin.values.sumOf { it.size })
         assertTrue("the kept bonus is never replaced", second.entriesToReplace.isEmpty())
         assertEquals(24.0, second.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("nothing to do, so unticked", second.includeByDefault)
@@ -480,7 +503,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 15.0)
         val fy23 = tx(1, 1, istMidnight(2023, 6, 1), 10.0, 80.0)
         val fy25 = tx(2, 1, may9, 5.0, 120.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", may9, "BUY", 5.0, 120.0))),
             listOf(holding), mapOf(1 to listOf(fy23, fy25)), emptyMap()
         ).holdings.single()
@@ -501,7 +524,7 @@ class TradebookImportPlannerTest {
         val fy23 = tx(1, 1, istMidnight(2023, 6, 1), 10.0, 80.0)
         val fy25 = tx(2, 1, may9, 5.0, 120.0)
         val jun = istMidnight(2025, 6, 12)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", jun, "BUY", 2.0, 130.0))),
             listOf(holding), mapOf(1 to listOf(fy23, fy25)), emptyMap()
         ).holdings.single()
@@ -519,7 +542,7 @@ class TradebookImportPlannerTest {
         // Seeded 10 units, but the tradebook has 10 bought plus a later 2 not reflected in the app.
         val holding = stock(1, "ACME", 10.0)
         val seeded = tx(1, 1, istMidnight(2026, 1, 1) + 14 * hour, 10.0, 100.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 2.0, 120.0)
@@ -538,7 +561,7 @@ class TradebookImportPlannerTest {
         // 15 units in the app, but the background job hasn't created its entries yet;
         // the file only has a 5-unit buy, so importing it would set the units to 5.
         val holding = stock(1, "ACME", 15.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", may9, "BUY", 5.0, 120.0))),
             listOf(holding), emptyMap(), emptyMap()
         ).holdings.single()
@@ -550,7 +573,7 @@ class TradebookImportPlannerTest {
     @Test
     fun holdingWithNoEntriesIsPreTickedWhenTheFileAccountsForItsUnits() {
         val holding = stock(1, "ACME", 15.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
@@ -572,7 +595,7 @@ class TradebookImportPlannerTest {
         val topUpAt = istMidnight(2023, 6, 1) + 10 * hour
         val base = tx(1, 1, topUpAt - 1000, 15.0, 80.0)
         val topUp = tx(2, 1, topUpAt, 3.0, 90.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", may9, "BUY", 5.0, 120.0))),
             listOf(holding), mapOf(1 to listOf(base, topUp)), emptyMap()
         ).holdings.single()
@@ -588,7 +611,7 @@ class TradebookImportPlannerTest {
         // Entries logged in the app carry a time of day; the new trade may already be counted in them.
         val holding = stock(1, "ACME", 15.0)
         val hand = tx(1, 1, istMidnight(2023, 6, 1) + 14 * hour, 15.0, 80.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", may9, "BUY", 2.0, 120.0))),
             listOf(holding), mapOf(1 to listOf(hand)), emptyMap()
         ).holdings.single()
@@ -605,7 +628,7 @@ class TradebookImportPlannerTest {
         val buy = tx(1, 1, istMidnight(2023, 6, 1), 10.0, 80.0)
         val sell = tx(2, 1, istMidnight(2023, 9, 1) + 1, 3.0, 95.0, TransactionType.SELL)
         val bonus = tx(3, 1, istMidnight(2023, 12, 1), 7.0, 0.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", may9, "BUY", 2.0, 120.0))),
             listOf(holding), mapOf(1 to listOf(buy, sell, bonus)), emptyMap()
         ).holdings.single()
@@ -623,7 +646,7 @@ class TradebookImportPlannerTest {
         // it's the starting position, not a bonus, so the tradebook replaces it.
         val holding = stock(1, "ACME", 15.0, invested = 0.0)
         val seeded = tx(1, 1, istMidnight(2026, 1, 10) + 14 * hour, 15.0, 0.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(
                 row("ACME", "INE1", apr2, "BUY", 10.0, 90.0),
                 row("ACME", "INE1", may9, "BUY", 5.0, 120.0)
@@ -642,7 +665,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 20.0)
         val buy = tx(1, 1, apr2, 10.0, 90.0)
         val bonus = tx(2, 1, istMidnight(2025, 8, 1), 10.0, 0.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", apr2, "BUY", 10.0, 90.0))),
             listOf(holding), mapOf(1 to listOf(buy, bonus)), emptyMap()
         ).holdings.single()
@@ -660,7 +683,7 @@ class TradebookImportPlannerTest {
         val fy24 = tx(1, 1, istMidnight(2023, 4, 3), 4.0, 70.0)
         val fy25a = tx(2, 1, apr2, 10.0, 90.0)
         val fy25b = tx(3, 1, may9, 5.0, 120.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", istMidnight(2023, 4, 3), "BUY", 4.0, 70.0))),
             listOf(holding), mapOf(1 to listOf(fy24, fy25a, fy25b)), emptyMap()
         ).holdings.single()
@@ -678,7 +701,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 25.0)
         val imported = tx(1, 1, may9, 5.0, 120.0)
         val seeded = tx(2, 1, istMidnight(2026, 1, 10) + 14 * hour, 20.0, 100.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", apr2, "BUY", 20.0, 90.0))),
             listOf(holding), mapOf(1 to listOf(imported, seeded)), emptyMap()
         ).holdings.single()
@@ -697,7 +720,7 @@ class TradebookImportPlannerTest {
         val holding = stock(1, "ACME", 15.0)
         val fy26 = tx(1, 1, istMidnight(2025, 6, 2), 5.0, 120.0)
         val standIn = tx(2, 1, istMidnight(2025, 6, 2) + 12 * hour, 10.0, 0.0)
-        val plan = TradebookImportPlanner.plan(
+        val plan = planTraced(
             listOf(listOf(row("ACME", "INE1", istMidnight(2023, 6, 1), "BUY", 10.0, 70.0))),
             listOf(holding), mapOf(1 to listOf(fy26, standIn)), emptyMap()
         ).holdings.single()
@@ -721,7 +744,7 @@ class TradebookImportPlannerTest {
             row("EDELWEISS GREATER CHINA", "INF2", jul31, "BUY", 1.0, 30.0),
             row("EDELWEISS GREATER CHINA", "INF2", istMidnight(2021, 6, 1), "BUY", 1.0, 30.0)
         )
-        val plan = TradebookImportPlanner.plan(listOf(y2020, y2019), emptyList(), emptyMap(), emptyMap())
+        val plan = planTraced(listOf(y2020, y2019), emptyList(), emptyMap(), emptyMap())
 
         assertEquals(
             "files sorted by their first trade",
@@ -737,7 +760,7 @@ class TradebookImportPlannerTest {
         val b = listOf(row("X", "INF1", istMidnight(2024, 3, 1), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2025, 2, 3), "BUY", 1.0, 10.0))
         // Next file starts a month after b ends: a normal quiet month, not a missing file.
         val c = listOf(row("X", "INF1", istMidnight(2025, 3, 5), "BUY", 1.0, 10.0))
-        val plan = TradebookImportPlanner.plan(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
+        val plan = planTraced(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
 
         assertEquals(3, plan.fileSpans.size)
         assertTrue(plan.gaps.isEmpty())
@@ -749,7 +772,7 @@ class TradebookImportPlannerTest {
         val a = listOf(row("X", "INF1", istMidnight(2023, 1, 2), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2023, 12, 1), "BUY", 1.0, 10.0))
         val b = listOf(row("X", "INF1", istMidnight(2023, 5, 2), "BUY", 1.0, 10.0))
         val c = listOf(row("X", "INF1", istMidnight(2024, 9, 2), "BUY", 1.0, 10.0))
-        val plan = TradebookImportPlanner.plan(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
+        val plan = planTraced(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
 
         assertEquals(listOf(TradeSpan(istMidnight(2023, 12, 1), istMidnight(2024, 9, 2))), plan.gaps)
     }
