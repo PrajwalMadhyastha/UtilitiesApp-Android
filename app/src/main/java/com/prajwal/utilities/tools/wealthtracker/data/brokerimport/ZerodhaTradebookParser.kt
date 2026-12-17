@@ -15,13 +15,29 @@ data class TradebookRow(
     val tradeType: String, // TransactionType.BUY / SELL
     val quantity: Double,
     val price: Double,
-    val executionTime: String?
+    val executionTime: String?,
+    /** 1-based line in the file, header included. */
+    val lineNumber: Int = 0
+)
+
+/**
+ * One non-blank data line of a tradebook file: either read into [row], or skipped with
+ * [skipReason], which names the field(s) that failed but never their values.
+ * [raw] holds the trimmed text of [ZerodhaTradebookParser.RAW_COLUMNS] ("" when missing).
+ */
+data class TradebookLine(
+    val lineNumber: Int,
+    val raw: Map<String, String>,
+    val row: TradebookRow?,
+    val skipReason: String?
 )
 
 data class TradebookParseResult(
     val rows: List<TradebookRow>,
-    val skippedLines: List<String>
-)
+    val lines: List<TradebookLine>
+) {
+    val skippedLines: List<TradebookLine> get() = lines.filter { it.row == null }
+}
 
 class TradebookFormatException(message: String) : Exception(message)
 
@@ -38,6 +54,11 @@ class TradebookFormatException(message: String) : Exception(message)
 object ZerodhaTradebookParser {
 
     val IST: TimeZone = TimeZone.getTimeZone("Asia/Kolkata")
+
+    /** The columns kept as text on every [TradebookLine], for the import details export. */
+    val RAW_COLUMNS = listOf(
+        "symbol", "isin", "trade_type", "quantity", "price", "order_execution_time", "trade_date"
+    )
 
     private val REQUIRED = listOf("symbol", "isin", "trade_type", "quantity", "price")
 
@@ -59,9 +80,11 @@ object ZerodhaTradebookParser {
         }
 
         val rows = mutableListOf<TradebookRow>()
-        val skipped = mutableListOf<String>()
+        val parsedLines = mutableListOf<TradebookLine>()
 
-        for (line in lines.drop(headerIndex + 1)) {
+        for ((index, line) in lines.withIndex()) {
+            if (index <= headerIndex) continue
+            val lineNumber = index + 1
             val fields = splitCsvLine(line)
             // Console pads exports with rows of bare commas — ignore those silently.
             if (fields.all { it.isBlank() }) continue
@@ -81,14 +104,25 @@ object ZerodhaTradebookParser {
             val executionTime = field("order_execution_time")
             val dateMillis = parseExecutionDate(executionTime) ?: parseTradeDate(field("trade_date"))
 
-            if (symbol == null || isin == null || type == null || qty == null || qty <= 0.0 ||
-                price == null || price < 0.0 || dateMillis == null
+            val raw = RAW_COLUMNS.associateWith { field(it).orEmpty() }
+
+            // Name every field that failed, never its value: the owner can pass the reason on.
+            val problems = buildList {
+                if (symbol == null) add("symbol missing")
+                if (isin == null) add("ISIN missing")
+                if (type == null) add("trade type not buy/sell")
+                if (qty == null || qty <= 0.0) add("quantity not a positive number")
+                if (price == null) add("price not a number") else if (price < 0.0) add("price negative")
+                if (dateMillis == null) add("date not readable (execution time and trade date)")
+            }
+            if (symbol == null || isin == null || type == null || qty == null || price == null ||
+                dateMillis == null || problems.isNotEmpty()
             ) {
-                skipped += line
+                parsedLines += TradebookLine(lineNumber, raw, null, problems.joinToString("; "))
                 continue
             }
 
-            rows += TradebookRow(
+            val row = TradebookRow(
                 symbol = symbol,
                 isin = isin,
                 tradeDateMillis = dateMillis,
@@ -97,10 +131,13 @@ object ZerodhaTradebookParser {
                 tradeType = type,
                 quantity = qty,
                 price = price,
-                executionTime = executionTime
+                executionTime = executionTime,
+                lineNumber = lineNumber
             )
+            rows += row
+            parsedLines += TradebookLine(lineNumber, raw, row, null)
         }
-        return TradebookParseResult(rows, skipped)
+        return TradebookParseResult(rows, parsedLines)
     }
 
     /** "2025-04-02T09:30:06" → IST midnight of 2025-04-02. */

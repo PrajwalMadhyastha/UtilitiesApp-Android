@@ -203,6 +203,7 @@ class TradebookImportPlannerTest {
 
         assertTrue(plan.newTrades.isEmpty())
         assertEquals(2, plan.duplicateTradesSkipped)
+        assertEquals(plan.duplicateTradesSkipped, plan.matchedTrades.size)
         assertTrue("everything matched, so nothing to replace", plan.entriesToReplace.isEmpty())
         assertFalse("up to date, nothing to do", plan.includeByDefault)
     }
@@ -296,6 +297,7 @@ class TradebookImportPlannerTest {
 
         assertTrue(plan.newTrades.isEmpty())
         assertEquals(1, plan.duplicateTradesSkipped)
+        assertEquals(plan.duplicateTradesSkipped, plan.matchedTrades.size)
     }
 
     @Test
@@ -312,6 +314,7 @@ class TradebookImportPlannerTest {
 
         assertEquals(1, plan.newTrades.size)
         assertEquals(0, plan.duplicateTradesSkipped)
+        assertEquals(plan.duplicateTradesSkipped, plan.matchedTrades.size)
     }
 
     // ---- Regression: wealth-zerodha-import-doubles ----
@@ -464,6 +467,7 @@ class TradebookImportPlannerTest {
         ).holdings.single()
         assertTrue(second.newTrades.isEmpty())
         assertEquals(3, second.duplicateTradesSkipped)
+        assertEquals(second.duplicateTradesSkipped, second.matchedTrades.size)
         assertTrue("the kept bonus is never replaced", second.entriesToReplace.isEmpty())
         assertEquals(24.0, second.projectedUnits(replaceExisting = true), 1e-9)
         assertFalse("nothing to do, so unticked", second.includeByDefault)

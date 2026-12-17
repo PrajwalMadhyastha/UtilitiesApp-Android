@@ -961,13 +961,17 @@ class WealthTrackerViewModel(
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val files = mutableListOf<List<TradebookRow>>()
+                val pickedFiles = mutableListOf<com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFile>()
                 var skipped = 0
-                for (uri in uris) {
+                for ((index, uri) in uris.withIndex()) {
                     val text = contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
                         ?: throw TradebookFormatException("Couldn't read one of the files")
                     val parsed = ZerodhaTradebookParser.parse(text)
                     files += parsed.rows
                     skipped += parsed.skippedLines.size
+                    pickedFiles += com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFile(
+                        displayName(contentResolver, uri) ?: "file ${index + 1}", parsed
+                    )
                 }
 
                 // Only the MF segment needs AMFI: ETFs also have INF… ISINs but are matched by symbol.
@@ -994,7 +998,7 @@ class WealthTrackerViewModel(
                         "${plan.holdings.size} matched, ${plan.unmatched.size} not in app, $skipped skipped" +
                         if (amfiUnavailable) ", AMFI lookup unavailable" else ""
                 )
-                _zerodhaImport.value = ZerodhaImportState.Preview(plan, skipped, amfiUnavailable)
+                _zerodhaImport.value = ZerodhaImportState.Preview(plan, skipped, amfiUnavailable, pickedFiles)
             } catch (e: TradebookFormatException) {
                 _zerodhaImport.value = ZerodhaImportState.Failed(e.message ?: "Not a Zerodha tradebook CSV")
             } catch (e: Exception) {
@@ -1048,6 +1052,35 @@ class WealthTrackerViewModel(
         }
     }
 
+    private fun displayName(contentResolver: ContentResolver, uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Saves, where the owner picked, one CSV row per line of every previewed tradebook with what
+     * the import does with it. Only a line count goes to Sync Status, never the contents.
+     */
+    fun exportZerodhaImportDetails(uri: Uri, contentResolver: ContentResolver, onComplete: (Boolean) -> Unit) {
+        val preview = _zerodhaImport.value as? ZerodhaImportState.Preview ?: return onComplete(false)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val report = com.prajwal.utilities.tools.wealthtracker.data.brokerimport.ImportDetailsReport
+                val details = report.lineDetails(preview.files, preview.plan)
+                val written = contentResolver.openOutputStream(uri)?.use { it.write(report.toCsv(details).toByteArray()) }
+                com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log(
+                    "I", "Zerodha import details exported: ${details.size} line(s)"
+                )
+                withContext(Dispatchers.Main) { onComplete(written != null) }
+            } catch (e: Exception) {
+                Log.e("WealthTracker", "Exporting Zerodha import details failed", e)
+                withContext(Dispatchers.Main) { onComplete(false) }
+            }
+        }
+    }
+
     fun dismissZerodhaImport() {
         _zerodhaImport.value = ZerodhaImportState.Idle
     }
@@ -1059,7 +1092,9 @@ sealed class ZerodhaImportState {
     data class Preview(
         val plan: com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookImportPlan,
         val skippedLines: Int,
-        val amfiUnavailable: Boolean
+        val amfiUnavailable: Boolean,
+        /** The picked files as parsed, for "Export details". */
+        val files: List<com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFile> = emptyList()
     ) : ZerodhaImportState()
     data class Done(val message: String) : ZerodhaImportState()
     data class Failed(val message: String) : ZerodhaImportState()

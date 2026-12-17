@@ -1,6 +1,7 @@
 package com.prajwal.utilities.tools.wealthtracker.data.brokerimport
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
@@ -121,5 +122,55 @@ class ZerodhaTradebookParserTest {
         val result = ZerodhaTradebookParser.parse(csv)
         assertEquals(1, result.rows.size)
         assertEquals(3, result.skippedLines.size)
+    }
+
+    @Test
+    fun eachSkippedLineNamesTheFieldThatFailed() {
+        val csv = """
+            $header
+            ACME,INE000A01011,02/04/25,NSE,EQ,EQ,buy,FALSE,abc,10,1,1,2025-04-02T09:30:06
+            ACME,INE000A01011,02/04/25,NSE,EQ,EQ,hold,FALSE,1,10,1,1,2025-04-02T09:30:06
+            ACME,INE000A01011,2-Apr-2019,NSE,EQ,EQ,buy,FALSE,1,10,1,1,
+            ,INE000A01011,02/04/25,NSE,EQ,EQ,buy,FALSE,1,10,1,1,2025-04-02T09:30:06
+            ACME,,02/04/25,NSE,EQ,EQ,buy,FALSE,1,x,1,1,2025-04-02T09:30:06
+            ACME,INE000A01011,02/04/25,NSE,EQ,EQ,buy,FALSE,1,-5,1,1,2025-04-02T09:30:06
+        """.trimIndent()
+        val reasons = ZerodhaTradebookParser.parse(csv).skippedLines.map { it.skipReason }
+        assertEquals(
+            listOf(
+                "quantity not a positive number",
+                "trade type not buy/sell",
+                "date not readable (execution time and trade date)",
+                "symbol missing",
+                "ISIN missing; price not a number",
+                "price negative"
+            ),
+            reasons
+        )
+    }
+
+    @Test
+    fun skipReasonsNeverContainFieldValues() {
+        val csv = "$header\nSECRETCO,INE999Z99999,99/99/99,NSE,EQ,EQ,hold,FALSE,123.45,-678.9,1,1,garbage"
+        val line = ZerodhaTradebookParser.parse(csv).skippedLines.single()
+        for (value in listOf("SECRETCO", "INE999Z99999", "99/99/99", "hold", "123.45", "678.9", "garbage")) {
+            assertFalse(line.skipReason!!, line.skipReason!!.contains(value))
+        }
+        // The raw text is kept for the on-device export.
+        assertEquals("hold", line.raw["trade_type"])
+        assertEquals("99/99/99", line.raw["trade_date"])
+    }
+
+    @Test
+    fun lineNumbersCountTheHeaderAndBlankLines_andPaddingIsNotListed() {
+        val csv = "\n$header\n" +
+            "ACME,INE000A01011,02/04/25,NSE,EQ,EQ,buy,FALSE,1,10,1,1,2025-04-02T09:30:06\n" +
+            "\n" +
+            ",,,,,,,,,,,,\n" +
+            "ACME,INE000A01011,02/04/25,NSE,EQ,EQ,hold,FALSE,1,10,1,1,2025-04-02T09:30:06\n"
+        val result = ZerodhaTradebookParser.parse(csv)
+        assertEquals(listOf(3, 6), result.lines.map { it.lineNumber })
+        assertEquals(3, result.rows.single().lineNumber)
+        assertEquals(6, result.skippedLines.single().lineNumber)
     }
 }

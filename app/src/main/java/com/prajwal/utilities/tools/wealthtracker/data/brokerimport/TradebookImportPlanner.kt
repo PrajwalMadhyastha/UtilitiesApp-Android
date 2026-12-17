@@ -54,7 +54,9 @@ data class HoldingImportPlan(
     /** Start (IST midnight) of the first day the tradebook has a trade for this holding. */
     val tradebookCoversFromMillis: Long,
     /** End (exclusive, IST) of the last day the tradebook covers for this holding. */
-    val tradebookCoversUntilMillis: Long
+    val tradebookCoversUntilMillis: Long,
+    /** Tradebook trades the app already has (one entry, or same-day entries adding up to it). */
+    val matchedTrades: List<PlannedTrade> = emptyList()
 ) {
     val appUnits: Double get() = holding.unitsHeld
 
@@ -198,7 +200,7 @@ object TradebookImportPlanner {
      * fund's name in different case in different downloads ("HDFC SMALL CAP FUND - DIRECT PLAN"
      * vs "HDFC Small Cap Fund - Direct Plan"), and the ISIN already says which instrument it is.
      */
-    private data class FillKey(
+    internal data class FillKey(
         val isin: String,
         val tradeDateMillis: Long,
         val exchange: String?,
@@ -209,7 +211,7 @@ object TradebookImportPlanner {
         val executionTime: String?
     )
 
-    private fun TradebookRow.fillKey() = FillKey(
+    internal fun TradebookRow.fillKey() = FillKey(
         isin = isin.trim().uppercase(Locale.ROOT),
         tradeDateMillis = tradeDateMillis,
         exchange = exchange?.trim()?.uppercase(Locale.ROOT),
@@ -290,7 +292,7 @@ object TradebookImportPlanner {
             val existing = existingTxs[holding.id].orEmpty().sortedBy { it.timestamp }
             val unconsumed = existing.toMutableList()
             val newTrades = mutableListOf<PlannedTrade>()
-            var duplicates = 0
+            val matchedTrades = mutableListOf<PlannedTrade>()
             for (trade in trades) {
                 val match = unconsumed.firstOrNull { tx ->
                     tx.type == trade.type &&
@@ -299,7 +301,7 @@ object TradebookImportPlanner {
                 }
                 if (match != null) {
                     unconsumed.remove(match)
-                    duplicates++
+                    matchedTrades += trade
                     continue
                 }
                 // The owner may have logged one tradebook day as several entries (e.g. 1 + 15
@@ -309,7 +311,7 @@ object TradebookImportPlanner {
                 }
                 if (sameDay.size > 1 && abs(sameDay.sumOf { it.units } - trade.units) < UNITS_TOLERANCE) {
                     unconsumed.removeAll(sameDay)
-                    duplicates++
+                    matchedTrades += trade
                 } else {
                     newTrades += trade
                 }
@@ -330,21 +332,23 @@ object TradebookImportPlanner {
                 symbol = symbolByIsin.getValue(isins.first()),
                 isins = isins,
                 newTrades = newTrades,
-                duplicateTradesSkipped = duplicates,
+                duplicateTradesSkipped = matchedTrades.size,
                 existingTransactions = existing,
                 entriesToReplace = entriesToReplace,
                 entriesBeforeTradebook = entriesBefore,
                 entriesKeptAfterTradebook = keptAfter,
                 tradebookCoversFromMillis = coversFrom,
-                tradebookCoversUntilMillis = coversUntil
+                tradebookCoversUntilMillis = coversUntil,
+                matchedTrades = matchedTrades
             )
         }
 
+        val spans = fileSpans(files)
         return TradebookImportPlan(
             holdings = plans.sortedBy { it.holding.name.ifBlank { it.symbol }.lowercase(Locale.ROOT) },
             unmatched = unmatched.sortedBy { it.symbol.lowercase(Locale.ROOT) },
-            fileSpans = fileSpans(files),
-            gaps = gaps(fileSpans(files))
+            fileSpans = spans,
+            gaps = gaps(spans)
         )
     }
 
@@ -395,7 +399,7 @@ object TradebookImportPlanner {
     internal fun hasImportTimestamp(millis: Long): Boolean =
         Math.floorMod(millis + ZerodhaTradebookParser.IST.getOffset(millis), DAY_MILLIS) <= 1L
 
-    private fun istDay(millis: Long): Long {
+    internal fun istDay(millis: Long): Long {
         val offset = ZerodhaTradebookParser.IST.getOffset(millis)
         return Math.floorDiv(millis + offset, DAY_MILLIS)
     }

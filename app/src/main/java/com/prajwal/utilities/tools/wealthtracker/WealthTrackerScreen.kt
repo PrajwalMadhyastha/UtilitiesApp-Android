@@ -99,13 +99,25 @@ fun WealthTrackerScreen(
     val zerodhaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) viewModel.previewZerodhaImport(uris, context.contentResolver)
     }
+    val detailsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            viewModel.exportZerodhaImportDetails(uri, context.contentResolver) { success ->
+                val msg = if (success) "Import details saved" else "Export failed"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     when (val state = zerodhaImport) {
         is ZerodhaImportState.Preview -> ZerodhaImportPreviewSheet(
             plan = state.plan,
             skippedLines = state.skippedLines,
             amfiUnavailable = state.amfiUnavailable,
             onConfirm = { viewModel.confirmZerodhaImport(it) },
-            onDismiss = { viewModel.dismissZerodhaImport() }
+            onDismiss = { viewModel.dismissZerodhaImport() },
+            onExportDetails = {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+                detailsLauncher.launch("zerodha-import-details-$stamp.csv")
+            }
         )
         is ZerodhaImportState.Loading -> AlertDialog(
             onDismissRequest = {},

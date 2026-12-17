@@ -78,7 +78,8 @@ fun ZerodhaImportPreviewSheet(
     skippedLines: Int,
     amfiUnavailable: Boolean,
     onConfirm: (List<ZerodhaImportSelection>) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onExportDetails: () -> Unit = {}
 ) {
     val choices = remember(plan) {
         mutableStateMapOf<Int, RowChoice>().apply {
@@ -222,6 +223,9 @@ fun ZerodhaImportPreviewSheet(
 
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                // One CSV row per tradebook line with what the import does with it; saved on the device.
+                TextButton(onClick = onExportDetails) { Text("Export details") }
+                Spacer(Modifier.weight(1f))
                 TextButton(onClick = onDismiss) { Text("Cancel") }
                 Spacer(Modifier.width(8.dp))
                 Button(
