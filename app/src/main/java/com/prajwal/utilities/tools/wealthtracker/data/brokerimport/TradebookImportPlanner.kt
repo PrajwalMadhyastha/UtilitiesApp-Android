@@ -164,16 +164,35 @@ data class UnmatchedInstrument(
 /** First and last trade day (IST midnight) of a span of trades. */
 data class TradeSpan(val fromMillis: Long, val toMillis: Long)
 
+/**
+ * Rows of one file that repeat an earlier run of the same file exactly: an export error (Console
+ * has written a year twice in a consolidated file). Indexes are positions in that file's row
+ * list; lines are for display. The copy at [fromIndex] is left out of the import.
+ */
+data class RepeatedBlock(
+    val fileIndex: Int,
+    val fromIndex: Int,
+    val sourceFromIndex: Int,
+    val rowCount: Int,
+    val fromLine: Int,
+    val toLine: Int,
+    val sourceFromLine: Int,
+    val sourceToLine: Int
+)
+
 data class TradebookImportPlan(
     val holdings: List<HoldingImportPlan>,
     val unmatched: List<UnmatchedInstrument>,
     /** Each picked file's first and last trade, sorted by first trade. */
     val fileSpans: List<TradeSpan> = emptyList(),
     /**
-     * Stretches longer than [TradebookImportPlanner.GAP_DAYS] with no trade in any picked file.
-     * Usually a tradebook for that period wasn't picked, and holdings will come out short.
+     * Stretches longer than [TradebookImportPlanner.GAP_DAYS] with no trade in any picked file,
+     * inside a file as well as between files. Usually a tradebook for that period wasn't picked,
+     * or the export left it out, and holdings will come out short.
      */
-    val gaps: List<TradeSpan> = emptyList()
+    val gaps: List<TradeSpan> = emptyList(),
+    /** Copied runs of rows found inside a file and left out ([TradebookImportPlanner.repeatedBlocks]). */
+    val repeatedBlocks: List<RepeatedBlock> = emptyList()
 )
 
 object TradebookImportPlanner {
@@ -190,15 +209,69 @@ object TradebookImportPlanner {
             .map { f -> TradeSpan(f.minOf { it.tradeDateMillis }, f.maxOf { it.tradeDateMillis }) }
             .sortedBy { it.fromMillis }
 
-    /** Stretches between the files' spans longer than [GAP_DAYS] with no trade in any file. */
-    fun gaps(spans: List<TradeSpan>): List<TradeSpan> {
-        val gaps = mutableListOf<TradeSpan>()
-        var coveredUntil = spans.firstOrNull()?.toMillis ?: return gaps
-        for (span in spans.drop(1)) {
-            if (span.fromMillis - coveredUntil > GAP_DAYS * DAY_MILLIS) gaps += TradeSpan(coveredUntil, span.fromMillis)
-            coveredUntil = maxOf(coveredUntil, span.toMillis)
+    /**
+     * Stretches longer than [GAP_DAYS] between consecutive trade days (IST midnight), across all
+     * picked files: a gap inside one consolidated file counts as much as one between files.
+     */
+    fun gaps(tradeDays: Collection<Long>): List<TradeSpan> =
+        tradeDays.distinct().sorted().zipWithNext()
+            .filter { (a, b) -> b - a > GAP_DAYS * DAY_MILLIS }
+            .map { (a, b) -> TradeSpan(a, b) }
+
+    /** A copied run must be at least this long, and span at least two trade days. */
+    private const val MIN_REPEATED_ROWS = 3
+
+    /**
+     * Runs of rows in one file that exactly repeat (by [FillKey]) an earlier run of the same file,
+     * the earlier run ending before the copy starts. A run counts only with at least
+     * [MIN_REPEATED_ROWS] rows over at least two trade days: genuine identical fills (partial
+     * fills at the same second, two equal SIPs on one day) all fall on a single day, while a copy
+     * repeats days of different trades in the same order.
+     */
+    fun repeatedBlocks(rows: List<TradebookRow>, fileIndex: Int = 0): List<RepeatedBlock> {
+        val keys = rows.map { it.fillKey() }
+        val earlier = hashMapOf<FillKey, MutableList<Int>>()
+        val blocks = mutableListOf<RepeatedBlock>()
+        var j = 0
+        while (j < keys.size) {
+            var bestStart = -1
+            var bestLen = 0
+            for (i in earlier[keys[j]].orEmpty()) {
+                var len = 0
+                while (j + len < keys.size && i + len < j && keys[i + len] == keys[j + len]) len++
+                if (len > bestLen) { bestLen = len; bestStart = i }
+            }
+            val days = if (bestLen > 0) (j until j + bestLen).map { rows[it].tradeDateMillis }.toSet().size else 0
+            if (bestLen >= MIN_REPEATED_ROWS && days >= 2) {
+                blocks += RepeatedBlock(
+                    fileIndex = fileIndex,
+                    fromIndex = j,
+                    sourceFromIndex = bestStart,
+                    rowCount = bestLen,
+                    fromLine = rows[j].lineNumber,
+                    toLine = rows[j + bestLen - 1].lineNumber,
+                    sourceFromLine = rows[bestStart].lineNumber,
+                    sourceToLine = rows[bestStart + bestLen - 1].lineNumber
+                )
+                // The copy's rows aren't sources for later copies: the original run already is.
+                j += bestLen
+            } else {
+                earlier.getOrPut(keys[j]) { mutableListOf() } += j
+                j++
+            }
         }
-        return gaps
+        return blocks
+    }
+
+    /** Each file with its [repeatedBlocks] taken out, and the blocks found. */
+    fun withoutRepeatedBlocks(files: List<List<TradebookRow>>): Pair<List<List<TradebookRow>>, List<RepeatedBlock>> {
+        val blocks = files.flatMapIndexed { fi, rows -> repeatedBlocks(rows, fi) }
+        val cleaned = files.mapIndexed { fi, rows ->
+            val copied = blocks.filter { it.fileIndex == fi }
+                .flatMap { b -> b.fromIndex until b.fromIndex + b.rowCount }.toSet()
+            rows.filterIndexed { i, _ -> i !in copied }
+        }
+        return cleaned to blocks
     }
 
     /**
@@ -266,11 +339,12 @@ object TradebookImportPlanner {
         }
 
     fun plan(
-        files: List<List<TradebookRow>>,
+        pickedFiles: List<List<TradebookRow>>,
         holdings: List<HoldingEntity>,
         existingTxs: Map<Int, List<TransactionEntity>>,
         isinToSchemeCode: Map<String, String>
     ): TradebookImportPlan {
+        val (files, repeated) = withoutRepeatedBlocks(pickedFiles)
         val rows = mergeFiles(files)
         // First spelling seen per ISIN, so the preview shows one name for a fund Coin spells two ways.
         val symbolByIsin = rows.groupBy { it.isin }.mapValues { (_, r) -> r.first().symbol }
@@ -358,7 +432,8 @@ object TradebookImportPlanner {
             holdings = plans.sortedBy { it.holding.name.ifBlank { it.symbol }.lowercase(Locale.ROOT) },
             unmatched = unmatched.sortedBy { it.symbol.lowercase(Locale.ROOT) },
             fileSpans = spans,
-            gaps = gaps(spans)
+            gaps = gaps(rows.map { it.tradeDateMillis }),
+            repeatedBlocks = repeated
         )
     }
 

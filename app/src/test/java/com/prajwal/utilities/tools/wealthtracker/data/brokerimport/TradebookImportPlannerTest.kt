@@ -734,32 +734,28 @@ class TradebookImportPlannerTest {
 
     @Test
     fun gapBetweenFilesIsReported() {
-        val dec5 = istMidnight(2019, 12, 5)
-        val jul31 = istMidnight(2020, 7, 31)
-        val y2019 = listOf(
-            row("HDFC SMALL CAP FUND - DIRECT PLAN", "INF1", istMidnight(2019, 6, 25), "BUY", 1.0, 40.0),
-            row("HDFC SMALL CAP FUND - DIRECT PLAN", "INF1", dec5, "BUY", 1.0, 40.0)
-        )
-        val y2020 = listOf(
-            row("EDELWEISS GREATER CHINA", "INF2", jul31, "BUY", 1.0, 30.0),
-            row("EDELWEISS GREATER CHINA", "INF2", istMidnight(2021, 6, 1), "BUY", 1.0, 30.0)
-        )
+        // Monthly SIPs inside each file; nothing from Dec 2019 to Jul 2020 in either file.
+        val y2019 = monthly("HDFC SMALL CAP FUND - DIRECT PLAN", "INF1", 2019, 6, 7)
+        val y2020 = monthly("EDELWEISS GREATER CHINA", "INF2", 2020, 7, 12)
         val plan = planTraced(listOf(y2020, y2019), emptyList(), emptyMap(), emptyMap())
 
         assertEquals(
             "files sorted by their first trade",
-            listOf(TradeSpan(istMidnight(2019, 6, 25), dec5), TradeSpan(jul31, istMidnight(2021, 6, 1))),
+            listOf(
+                TradeSpan(istMidnight(2019, 6, 5), istMidnight(2019, 12, 5)),
+                TradeSpan(istMidnight(2020, 7, 5), istMidnight(2021, 6, 5))
+            ),
             plan.fileSpans
         )
-        assertEquals(listOf(TradeSpan(dec5, jul31)), plan.gaps)
+        assertEquals(listOf(TradeSpan(istMidnight(2019, 12, 5), istMidnight(2020, 7, 5))), plan.gaps)
     }
 
     @Test
     fun overlappingOrCloseFilesHaveNoGap() {
-        val a = listOf(row("X", "INF1", istMidnight(2023, 4, 3), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2024, 3, 28), "BUY", 1.0, 10.0))
-        val b = listOf(row("X", "INF1", istMidnight(2024, 3, 1), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2025, 2, 3), "BUY", 1.0, 10.0))
+        val a = monthly("X", "INF1", 2023, 4, 12)  // Apr 2023 – Mar 2024
+        val b = monthly("X", "INF1", 2024, 3, 12)  // Mar 2024 – Feb 2025, overlaps a
         // Next file starts a month after b ends: a normal quiet month, not a missing file.
-        val c = listOf(row("X", "INF1", istMidnight(2025, 3, 5), "BUY", 1.0, 10.0))
+        val c = monthly("X", "INF1", 2025, 3, 1)
         val plan = planTraced(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
 
         assertEquals(3, plan.fileSpans.size)
@@ -769,11 +765,78 @@ class TradebookImportPlannerTest {
     @Test
     fun aFileInsideAnotherDoesNotHideAGap() {
         // b lies inside a, then c starts long after a ends.
-        val a = listOf(row("X", "INF1", istMidnight(2023, 1, 2), "BUY", 1.0, 10.0), row("X", "INF1", istMidnight(2023, 12, 1), "BUY", 1.0, 10.0))
-        val b = listOf(row("X", "INF1", istMidnight(2023, 5, 2), "BUY", 1.0, 10.0))
-        val c = listOf(row("X", "INF1", istMidnight(2024, 9, 2), "BUY", 1.0, 10.0))
+        val a = monthly("X", "INF1", 2023, 1, 12)
+        val b = monthly("X", "INF1", 2023, 5, 2)
+        val c = monthly("X", "INF1", 2024, 9, 1)
         val plan = planTraced(listOf(a, b, c), emptyList(), emptyMap(), emptyMap())
 
-        assertEquals(listOf(TradeSpan(istMidnight(2023, 12, 1), istMidnight(2024, 9, 2))), plan.gaps)
+        assertEquals(listOf(TradeSpan(istMidnight(2023, 12, 5), istMidnight(2024, 9, 5))), plan.gaps)
+    }
+
+    /** One MF row per month from (y, m) for [months] months, on the 5th, at IST midnight. */
+    private fun monthly(symbol: String, isin: String, y: Int, m: Int, months: Int, qty: Double = 10.0) =
+        (0 until months).map { k ->
+            val total = (m - 1) + k
+            val date = istMidnight(y + total / 12, total % 12 + 1, 5)
+            row(symbol, isin, date, "BUY", qty + k, 40.0 + k, exec = "T00:00:00")
+        }
+
+    @Test
+    fun gapInsideASingleFileIsReported() {
+        // One consolidated file: 2020 monthly, nothing in 2021, then 2022 monthly.
+        val file = monthly("FUND", "INF1", 2020, 1, 12) + monthly("FUND", "INF1", 2022, 1, 12)
+        val plan = planTraced(listOf(file), emptyList(), emptyMap(), emptyMap())
+        assertEquals(listOf(TradeSpan(istMidnight(2020, 12, 5), istMidnight(2022, 1, 5))), plan.gaps)
+    }
+
+    @Test
+    fun repeatedBlockInOneFileIsLeftOut() {
+        // Console wrote 2020 twice where 2021 should be: the second copy must not be imported.
+        val y2020 = (monthly("FUND A", "INF1", 2020, 1, 12) + monthly("FUND B", "INF2", 2020, 7, 6))
+            .sortedBy { it.tradeDateMillis }
+        val y2022 = monthly("FUND A", "INF1", 2022, 1, 3)
+        val file = y2020 + y2020 + y2022
+        val units2020 = y2020.filter { it.isin == "INF1" }.sumOf { it.quantity }
+        val units2022 = y2022.sumOf { it.quantity }
+        val holding = mf(1, "111", units2020 + units2022)
+        val plan = planTraced(listOf(file), listOf(holding), emptyMap(), mapOf("INF1" to "111"))
+
+        assertEquals(units2020 + units2022, plan.holdings.single().projectedUnits(replaceExisting = true), 1e-9)
+        val block = plan.repeatedBlocks.single()
+        assertEquals(0, block.fileIndex)
+        assertEquals(y2020.size, block.fromIndex)
+        assertEquals(0, block.sourceFromIndex)
+        assertEquals(y2020.size, block.rowCount)
+        assertEquals(listOf(TradeSpan(istMidnight(2020, 12, 5), istMidnight(2022, 1, 5))), plan.gaps)
+    }
+
+    @Test
+    fun identicalFillsOnOneDayAreNotARepeatedBlock() {
+        // Partial fills at the same second and price, and a 1 + 15 + 1 + 15 pattern: all genuine.
+        val a = row("ACME", "INE1", apr2, "BUY", 1.0, 100.0, exec = "2025-04-02T09:30:06")
+        val b = row("ACME", "INE1", apr2, "BUY", 15.0, 100.0, exec = "2025-04-02T09:30:06")
+        for (rows in listOf(listOf(a, a, a, a), listOf(a, b, a, b), listOf(a, b, a, b, a, b))) {
+            assertTrue(TradebookImportPlanner.repeatedBlocks(rows).isEmpty())
+            val plan = planTraced(listOf(rows), listOf(stock(1, "ACME", 0.0)), emptyMap(), emptyMap())
+            assertEquals(rows.sumOf { it.quantity }, plan.holdings.single().projectedUnits(replaceExisting = true), 1e-9)
+        }
+    }
+
+    @Test
+    fun singleRepeatedSipRowIsKept() {
+        // Two equal SIPs on one day, between other months: both count.
+        val months = monthly("FUND", "INF1", 2024, 1, 6)
+        val rows = months.take(3) + months[2] + months.drop(3)
+        assertTrue(TradebookImportPlanner.repeatedBlocks(rows).isEmpty())
+        val plan = planTraced(listOf(rows), listOf(mf(1, "111", 0.0)), emptyMap(), mapOf("INF1" to "111"))
+        assertEquals(rows.sumOf { it.quantity }, plan.holdings.single().projectedUnits(replaceExisting = true), 1e-9)
+    }
+
+    @Test
+    fun repeatedRunOfTwoDaysIsTooShortToBeACopy() {
+        // Two rows repeated: below the three-row minimum, so kept.
+        val m = monthly("FUND", "INF1", 2024, 1, 4)
+        val rows = m.take(2) + m.take(2) + m.drop(2)
+        assertTrue(TradebookImportPlanner.repeatedBlocks(rows).isEmpty())
     }
 }

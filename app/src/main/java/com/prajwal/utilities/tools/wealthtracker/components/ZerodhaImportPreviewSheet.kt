@@ -75,6 +75,8 @@ private fun istDateFormat(pattern: String) =
 @Composable
 fun ZerodhaImportPreviewSheet(
     plan: TradebookImportPlan,
+    /** Display names of the picked files, in pick order (the index a repeated block names). */
+    fileNames: List<String>,
     skippedLines: Int,
     amfiUnavailable: Boolean,
     onConfirm: (List<ZerodhaImportSelection>) -> Unit,
@@ -155,6 +157,14 @@ fun ZerodhaImportPreviewSheet(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                plan.repeatedBlocks.forEach { b ->
+                    Spacer(Modifier.height(4.dp))
+                    WarningLine(
+                        "${fileNames.getOrNull(b.fileIndex) ?: "File ${b.fileIndex + 1}"}: lines ${b.fromLine}–${b.toLine} " +
+                            "repeat lines ${b.sourceFromLine}–${b.sourceToLine} (${b.rowCount} rows), most likely an " +
+                            "export error. The copy was left out."
+                    )
+                }
                 plan.gaps.forEach { gap ->
                     Spacer(Modifier.height(4.dp))
                     WarningLine(

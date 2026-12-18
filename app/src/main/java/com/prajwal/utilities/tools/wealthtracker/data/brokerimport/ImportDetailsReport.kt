@@ -14,6 +14,7 @@ enum class LineOutcome(val label: String) {
     NEW_TRADE("imported as new"),
     ALREADY_IN_APP("already in app"),
     MERGED("merged (same fill in another file)"),
+    REPEATED_COPY("left out (repeated block)"),
     SKIPPED("skipped"),
     NOT_IMPORTED("not imported")
 }
@@ -47,7 +48,8 @@ object ImportDetailsReport {
     )
 
     fun lineDetails(files: List<TradebookFile>, plan: TradebookImportPlan): List<LineDetail> {
-        val rowFiles = files.map { it.parsed.rows }
+        // Same cleaning as the planner: copied runs inside a file are left out before merging.
+        val (rowFiles, repeated) = TradebookImportPlanner.withoutRepeatedBlocks(files.map { it.parsed.rows })
 
         // Same rule as TradebookImportPlanner.mergeFiles: for each fill, the first file with the
         // most copies supplies them; the same fill's rows in other files are merged into those.
@@ -68,6 +70,9 @@ object ImportDetailsReport {
         val out = mutableListOf<LineDetail>()
         files.forEachIndexed { fi, file ->
             val seenInFile = hashMapOf<TradebookImportPlanner.FillKey, Int>()
+            val fileRows = file.parsed.rows
+            val fileBlocks = repeated.filter { it.fileIndex == fi }
+            var rowIndex = -1
             for (line in file.parsed.lines) {
                 val row = line.row
                 fun detail(holding: String?, outcome: LineOutcome, text: String) = LineDetail(
@@ -81,6 +86,17 @@ object ImportDetailsReport {
                 )
                 if (row == null) {
                     out += detail(null, LineOutcome.SKIPPED, line.skipReason.orEmpty())
+                    continue
+                }
+                rowIndex++
+
+                fileBlocks.firstOrNull { rowIndex in it.fromIndex until it.fromIndex + it.rowCount }?.let { b ->
+                    val source = fileRows[b.sourceFromIndex + (rowIndex - b.fromIndex)]
+                    out += detail(
+                        null, LineOutcome.REPEATED_COPY,
+                        "repeats line ${source.lineNumber} (lines ${b.fromLine}–${b.toLine} repeat lines " +
+                            "${b.sourceFromLine}–${b.sourceToLine})"
+                    )
                     continue
                 }
 

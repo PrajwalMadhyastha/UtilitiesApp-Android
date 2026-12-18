@@ -995,7 +995,8 @@ class WealthTrackerViewModel(
                 com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log(
                     "I",
                     "Zerodha import preview: ${uris.size} file(s), ${files.sumOf { it.size }} rows, " +
-                        "${plan.holdings.size} matched, ${plan.unmatched.size} not in app, $skipped skipped" +
+                        "${plan.holdings.size} matched, ${plan.unmatched.size} not in app, $skipped skipped, " +
+                        "${plan.gaps.size} gap(s), ${plan.repeatedBlocks.sumOf { it.rowCount }} repeated row(s) left out" +
                         if (amfiUnavailable) ", AMFI lookup unavailable" else ""
                 )
                 _zerodhaImport.value = ZerodhaImportState.Preview(plan, skipped, amfiUnavailable, pickedFiles)

@@ -165,6 +165,25 @@ class ImportDetailsReportTest {
     }
 
     @Test
+    fun repeatedBlockLinesAreLabelled() {
+        val y2020 = listOf(
+            "FUND,INF9,06/01/20,BSE,MF,,buy,FALSE,10,40,1,1,2020-01-06T00:00:00",
+            "FUND,INF9,05/02/20,BSE,MF,,buy,FALSE,11,41,1,1,2020-02-05T00:00:00",
+            "FUND,INF9,05/03/20,BSE,MF,,buy,FALSE,12,42,1,1,2020-03-05T00:00:00"
+        )
+        val f = file("consolidated.csv", *(y2020 + y2020 + "FUND,INF9,05/01/22,BSE,MF,,buy,FALSE,9,60,1,1,2022-01-05T00:00:00").toTypedArray())
+        val d = details(listOf(f), listOf(mf(1, "123456", 42.0)), schemes = mapOf("INF9" to "123456"))
+        assertEquals(
+            listOf(LineOutcome.NEW_TRADE, LineOutcome.NEW_TRADE, LineOutcome.NEW_TRADE,
+                LineOutcome.REPEATED_COPY, LineOutcome.REPEATED_COPY, LineOutcome.REPEATED_COPY,
+                LineOutcome.NEW_TRADE),
+            d.map { it.outcome }
+        )
+        assertEquals("repeats line 3 (lines 5–7 repeat lines 2–4)", d[4].detail)
+        assertFalse("originals aren't combined with their copies", d[0].detail.startsWith("combined"))
+    }
+
+    @Test
     fun csvHasTheHeaderAndQuotesNamesWithCommasAndQuotes() {
         val f = file(
             "Tradebook, \"MF\".csv",

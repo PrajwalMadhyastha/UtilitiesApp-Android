@@ -110,6 +110,7 @@ fun WealthTrackerScreen(
     when (val state = zerodhaImport) {
         is ZerodhaImportState.Preview -> ZerodhaImportPreviewSheet(
             plan = state.plan,
+            fileNames = state.files.map { it.name },
             skippedLines = state.skippedLines,
             amfiUnavailable = state.amfiUnavailable,
             onConfirm = { viewModel.confirmZerodhaImport(it) },
