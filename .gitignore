@@ -10,3 +10,6 @@ app/build
 local.properties
 *.apk
 *.aar
+
+# Claude Code working files (plans, audits, check log)
+.claude/work/

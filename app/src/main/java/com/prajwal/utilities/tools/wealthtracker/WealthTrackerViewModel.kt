@@ -38,6 +38,12 @@ import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.HoldingImportPlan
+import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.PlannedTrade
+import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFormatException
+import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookImportPlanner
+import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookRow
+import com.prajwal.utilities.tools.wealthtracker.data.brokerimport.ZerodhaTradebookParser
 import com.prajwal.utilities.tools.wealthtracker.data.network.AssetPrices
 import com.prajwal.utilities.tools.wealthtracker.data.network.BangaloreMetalPrices
 
@@ -310,29 +316,10 @@ class WealthTrackerViewModel(
 
     private suspend fun recalculateHoldingFromTransactions(holdingId: Int) {
         val holding = repository.getHoldingById(holdingId) ?: return
-        val txs = repository.getTransactionsForHoldingSync(holdingId).sortedBy { it.timestamp }
-
-        if (txs.isEmpty()) {
-            repository.updateHolding(holding.copy(unitsHeld = 0.0, investedAmount = 0.0))
-            return
-        }
-
-        var units = 0.0
-        var invested = 0.0
-        for (tx in txs) {
-            if (tx.type == com.prajwal.utilities.tools.wealthtracker.data.db.TransactionType.BUY) {
-                units += tx.units
-                invested += (tx.units * tx.pricePerUnit)
-            } else if (tx.type == com.prajwal.utilities.tools.wealthtracker.data.db.TransactionType.SELL) {
-                if (units > 0) {
-                    val avgCostPerUnit = invested / units
-                    val unitsSold = kotlin.math.min(tx.units, units)
-                    invested = kotlin.math.max(0.0, invested - (unitsSold * avgCostPerUnit))
-                    units = kotlin.math.max(0.0, units - unitsSold)
-                }
-            }
-        }
-        repository.updateHolding(holding.copy(unitsHeld = units, investedAmount = invested))
+        val totals = com.prajwal.utilities.tools.wealthtracker.data.TransactionLedger.recalculate(
+            repository.getTransactionsForHoldingSync(holdingId)
+        )
+        repository.updateHolding(holding.copy(unitsHeld = totals.units, investedAmount = totals.invested))
     }
 
     fun addTransaction(holdingId: Int, transaction: com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity) {
@@ -842,6 +829,24 @@ class WealthTrackerViewModel(
         viewModelScope.launch { prefs.updateExpectedReturn(percent) }
     }
 
+    /** Saved lump-sum allocator percentages per group ("Equity|MF" -> % of the lump sum). */
+    val allocationPercents: StateFlow<Map<String, Double>> = prefs.allocationPercents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    /** Saved lump-sum allocator percentages per holding (holding id -> % of its group's amount). */
+    val allocationHoldingPercents: StateFlow<Map<String, Double>> = prefs.allocationHoldingPercents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    /** Persist the lump-sum allocator group percentages. */
+    fun updateAllocationPercents(percents: Map<String, Double>) {
+        viewModelScope.launch { prefs.updateAllocationPercents(percents) }
+    }
+
+    /** Persist the lump-sum allocator per-holding percentages. */
+    fun updateAllocationHoldingPercents(percents: Map<String, Double>) {
+        viewModelScope.launch { prefs.updateAllocationHoldingPercents(percents) }
+    }
+
     fun exportData(uri: Uri, contentResolver: ContentResolver, onComplete: (Boolean) -> Unit) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -944,4 +949,163 @@ class WealthTrackerViewModel(
             }
         }
     }
+
+    // ---- Zerodha tradebook import ----
+
+    private val _zerodhaImport = MutableStateFlow<ZerodhaImportState>(ZerodhaImportState.Idle)
+    val zerodhaImport: StateFlow<ZerodhaImportState> = _zerodhaImport.asStateFlow()
+
+    fun previewZerodhaImport(uris: List<Uri>, contentResolver: ContentResolver) {
+        if (uris.isEmpty()) return
+        _zerodhaImport.value = ZerodhaImportState.Loading("Reading tradebook…")
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val files = mutableListOf<List<TradebookRow>>()
+                val pickedFiles = mutableListOf<com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFile>()
+                var skipped = 0
+                for ((index, uri) in uris.withIndex()) {
+                    val text = contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() }
+                        ?: throw TradebookFormatException("Couldn't read one of the files")
+                    val parsed = ZerodhaTradebookParser.parse(text)
+                    files += parsed.rows
+                    skipped += parsed.skippedLines.size
+                    pickedFiles += com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFile(
+                        displayName(contentResolver, uri) ?: "file ${index + 1}", parsed
+                    )
+                }
+
+                // Only the MF segment needs AMFI: ETFs also have INF… ISINs but are matched by symbol.
+                val hasMf = files.flatten().any { it.segment.equals("MF", ignoreCase = true) }
+                var amfiUnavailable = false
+                val isinToSchemeCode: Map<String, String> = if (hasMf) {
+                    try {
+                        marketDataRepository.getAmfiNavMap().second.mapValues { it.value.schemeCode }
+                            .also { if (it.isEmpty()) amfiUnavailable = true }
+                    } catch (e: Exception) {
+                        Log.w("WealthTracker", "AMFI lookup failed during Zerodha import", e)
+                        amfiUnavailable = true
+                        emptyMap()
+                    }
+                } else emptyMap()
+
+                val currentHoldings = repository.getAllHoldings().first()
+                val txsByHolding = repository.getAllTransactions().first().groupBy { it.holdingId }
+                val plan = TradebookImportPlanner.plan(files, currentHoldings, txsByHolding, isinToSchemeCode)
+
+                com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log(
+                    "I",
+                    "Zerodha import preview: ${uris.size} file(s), ${files.sumOf { it.size }} rows, " +
+                        "${plan.holdings.size} matched, ${plan.unmatched.size} not in app, $skipped skipped, " +
+                        "${plan.gaps.size} gap(s), ${plan.repeatedBlocks.sumOf { it.rowCount }} repeated row(s) left out" +
+                        if (amfiUnavailable) ", AMFI lookup unavailable" else ""
+                )
+                _zerodhaImport.value = ZerodhaImportState.Preview(plan, skipped, amfiUnavailable, pickedFiles)
+            } catch (e: TradebookFormatException) {
+                _zerodhaImport.value = ZerodhaImportState.Failed(e.message ?: "Not a Zerodha tradebook CSV")
+            } catch (e: Exception) {
+                Log.e("WealthTracker", "Zerodha import preview failed", e)
+                _zerodhaImport.value = ZerodhaImportState.Failed("Couldn't read the tradebook: ${e.message}")
+            }
+        }
+    }
+
+    fun confirmZerodhaImport(selections: List<ZerodhaImportSelection>) {
+        val preview = _zerodhaImport.value as? ZerodhaImportState.Preview ?: return
+        _zerodhaImport.value = ZerodhaImportState.Loading("Importing trades…")
+        viewModelScope.launch(Dispatchers.IO) {
+            var trades = 0
+            var replaced = 0
+            var holdingsUpdated = 0
+            try {
+                for (selection in selections) {
+                    val plan = preview.plan.holdings.firstOrNull { it.holding.id == selection.holdingId } ?: continue
+                    val holdingId = plan.holding.id
+                    val toInsert = (plan.newTrades + selection.adjustments).map { it.toEntity(holdingId) }
+                    val toRemove = if (selection.replaceExisting) plan.entriesToReplace else emptyList()
+                    repository.applyImportForHolding(
+                        holdingId = holdingId,
+                        removeTransactions = toRemove,
+                        newTransactions = toInsert
+                    )
+                    trades += toInsert.size
+                    replaced += toRemove.size
+                    holdingsUpdated++
+
+                    val after = repository.getHoldingById(holdingId)?.unitsHeld ?: 0.0
+                    if (kotlin.math.abs(after - plan.appUnits) > 0.001) {
+                        com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log(
+                            "W",
+                            "Zerodha import: '${plan.holding.name}' units changed ${plan.appUnits} → $after"
+                        )
+                    }
+                }
+                val msg = "Imported $trades trade(s) into $holdingsUpdated holding(s)" +
+                    if (replaced > 0) ", replacing $replaced app entr${if (replaced == 1) "y" else "ies"}" else ""
+                com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log("I", "Zerodha import: $msg")
+                _zerodhaImport.value = ZerodhaImportState.Done(msg)
+                syncPricesNow()
+            } catch (e: Exception) {
+                Log.e("WealthTracker", "Zerodha import failed", e)
+                _zerodhaImport.value = ZerodhaImportState.Failed(
+                    "Import stopped after $trades trade(s) and $replaced replaced entr${if (replaced == 1) "y" else "ies"}: ${e.message}"
+                )
+            }
+        }
+    }
+
+    private fun displayName(contentResolver: ContentResolver, uri: Uri): String? = try {
+        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Saves, where the owner picked, one CSV row per line of every previewed tradebook with what
+     * the import does with it. Only a line count goes to Sync Status, never the contents.
+     */
+    fun exportZerodhaImportDetails(uri: Uri, contentResolver: ContentResolver, onComplete: (Boolean) -> Unit) {
+        val preview = _zerodhaImport.value as? ZerodhaImportState.Preview ?: return onComplete(false)
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val report = com.prajwal.utilities.tools.wealthtracker.data.brokerimport.ImportDetailsReport
+                val details = report.lineDetails(preview.files, preview.plan)
+                val written = contentResolver.openOutputStream(uri)?.use { it.write(report.toCsv(details).toByteArray()) }
+                com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log(
+                    if (written != null) "I" else "W",
+                    if (written != null) "Zerodha import details exported: ${details.size} line(s)"
+                    else "Zerodha import details: couldn't open the chosen file for writing"
+                )
+                withContext(Dispatchers.Main) { onComplete(written != null) }
+            } catch (e: Exception) {
+                Log.e("WealthTracker", "Exporting Zerodha import details failed", e)
+                withContext(Dispatchers.Main) { onComplete(false) }
+            }
+        }
+    }
+
+    fun dismissZerodhaImport() {
+        _zerodhaImport.value = ZerodhaImportState.Idle
+    }
 }
+
+sealed class ZerodhaImportState {
+    object Idle : ZerodhaImportState()
+    data class Loading(val message: String) : ZerodhaImportState()
+    data class Preview(
+        val plan: com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookImportPlan,
+        val skippedLines: Int,
+        val amfiUnavailable: Boolean,
+        /** The picked files as parsed, for "Export details". */
+        val files: List<com.prajwal.utilities.tools.wealthtracker.data.brokerimport.TradebookFile> = emptyList()
+    ) : ZerodhaImportState()
+    data class Done(val message: String) : ZerodhaImportState()
+    data class Failed(val message: String) : ZerodhaImportState()
+}
+
+data class ZerodhaImportSelection(
+    val holdingId: Int,
+    /** Replace the app's own entries ([HoldingImportPlan.entriesToReplace]) with the tradebook history. */
+    val replaceExisting: Boolean,
+    val adjustments: List<PlannedTrade>
+)

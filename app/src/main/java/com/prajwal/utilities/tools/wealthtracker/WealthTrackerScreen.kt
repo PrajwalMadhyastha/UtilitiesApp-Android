@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BarChart
 import androidx.compose.material.icons.filled.EmojiEvents
+import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Wallet
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -23,6 +24,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import kotlinx.coroutines.launch
+import com.prajwal.utilities.tools.wealthtracker.components.ZerodhaImportPreviewSheet
+import com.prajwal.utilities.tools.wealthtracker.tabs.AllocateTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.HoldingsTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.MilestonesTab
 import com.prajwal.utilities.tools.wealthtracker.tabs.PortfolioTab
@@ -38,7 +41,8 @@ private enum class WealthTab(val label: String, val icon: ImageVector) {
     PORTFOLIO("Portfolio", Icons.Default.Wallet),
     HOLDINGS("Holdings", Icons.Default.List),
     MILESTONES("Milestones", Icons.Default.EmojiEvents),
-    REPORTS("Reports", Icons.Default.BarChart)
+    REPORTS("Reports", Icons.Default.BarChart),
+    ALLOCATE("Allocate", Icons.Default.PieChart)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,6 +92,57 @@ fun WealthTrackerScreen(
         if (uri != null) {
             pendingImportUri = uri  // Defer — show confirmation dialog first
         }
+    }
+
+    // Zerodha tradebook import: pick CSVs → preview sheet → confirm
+    val zerodhaImport by viewModel.zerodhaImport.collectAsState()
+    val zerodhaLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) viewModel.previewZerodhaImport(uris, context.contentResolver)
+    }
+    val detailsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        if (uri != null) {
+            viewModel.exportZerodhaImportDetails(uri, context.contentResolver) { success ->
+                val msg = if (success) "Import details saved" else "Export failed"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    when (val state = zerodhaImport) {
+        is ZerodhaImportState.Preview -> ZerodhaImportPreviewSheet(
+            plan = state.plan,
+            fileNames = state.files.map { it.name },
+            skippedLines = state.skippedLines,
+            amfiUnavailable = state.amfiUnavailable,
+            onConfirm = { viewModel.confirmZerodhaImport(it) },
+            onDismiss = { viewModel.dismissZerodhaImport() },
+            onExportDetails = {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+                detailsLauncher.launch("zerodha-import-details-$stamp.csv")
+            }
+        )
+        is ZerodhaImportState.Loading -> AlertDialog(
+            onDismissRequest = {},
+            confirmButton = {},
+            title = { Text("Zerodha import") },
+            text = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.width(16.dp))
+                    Text(state.message)
+                }
+            }
+        )
+        is ZerodhaImportState.Done -> LaunchedEffect(state) {
+            Toast.makeText(context, state.message, Toast.LENGTH_LONG).show()
+            viewModel.dismissZerodhaImport()
+        }
+        is ZerodhaImportState.Failed -> AlertDialog(
+            onDismissRequest = { viewModel.dismissZerodhaImport() },
+            title = { Text("Zerodha import") },
+            text = { Text(state.message) },
+            confirmButton = { TextButton(onClick = { viewModel.dismissZerodhaImport() }) { Text("OK") } }
+        )
+        ZerodhaImportState.Idle -> Unit
     }
 
     // Import confirmation dialog
@@ -355,6 +410,13 @@ fun WealthTrackerScreen(
                             }
                         )
                         DropdownMenuItem(
+                            text = { Text("Import Zerodha Tradebook (CSV)") },
+                            onClick = {
+                                showMenu = false
+                                zerodhaLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/vnd.ms-excel"))
+                            }
+                        )
+                        DropdownMenuItem(
                             text = { Text("Price Sync Status") },
                             onClick = {
                                 showMenu = false
@@ -499,6 +561,14 @@ fun WealthTrackerScreen(
                     onStepupChange = viewModel::updateAnnualStepup,
                     onStepupMonthChange = viewModel::updateStepupMonth,
                     onReturnChange = viewModel::updateExpectedReturn
+                )
+
+                WealthTab.ALLOCATE -> AllocateTab(
+                    holdings = holdings,
+                    savedGroupPercents = viewModel.allocationPercents.collectAsState().value,
+                    savedHoldingPercents = viewModel.allocationHoldingPercents.collectAsState().value,
+                    onGroupPercentsChange = viewModel::updateAllocationPercents,
+                    onHoldingPercentsChange = viewModel::updateAllocationHoldingPercents
                 )
             }
         }
