@@ -1,6 +1,7 @@
 package com.prajwal.utilities.tools.wealthtracker.data
 
 import com.prajwal.utilities.tools.wealthtracker.data.db.AssetSnapshotEntity
+import com.prajwal.utilities.tools.wealthtracker.data.db.HoldingEntity
 
 data class CalculatorSettings(
     val monthlyInvestment: Double = WealthPreferences.DEFAULT_MONTHLY_INVESTMENT,
@@ -32,4 +33,17 @@ fun AssetSnapshotEntity.toAssetClasses(includeRetirement: Boolean = true): List<
         classes.add(AssetClass("Retirement", retirementInvested, retirementCurrent))
     }
     return classes
+}
+
+/**
+ * Same asset-class breakdown as [AssetSnapshotEntity.toAssetClasses], but from live holdings:
+ * invested = ledger cost basis, current = units × latest price.
+ */
+fun List<HoldingEntity>.toAssetClasses(includeRetirement: Boolean = true): List<AssetClass> {
+    val names = listOf("Equity", "Arbitrage", "Gold", "Debt", "Silver", "REITs") +
+        if (includeRetirement) listOf("Retirement") else emptyList()
+    return names.map { name ->
+        val group = filter { it.assetClass == name }
+        AssetClass(name, group.sumOf { it.investedAmount }, group.sumOf { it.unitsHeld * it.latestPrice })
+    }
 }

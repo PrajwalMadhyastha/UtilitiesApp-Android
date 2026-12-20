@@ -493,7 +493,6 @@ fun WealthTrackerScreen(
                     sortOption = holdingsSortOption,
                     sortAscending = holdingsSortAscending,
                     nifty50Prices = nifty50Prices,
-                    bangaloreMetalPrices = bangaloreMetalPrices,
                     onSortOptionChanged = viewModel::onSortChipClicked,
                     onSearchQueryChanged = viewModel::updateSearchQuery,
                     onAddHolding = viewModel::addHolding,
@@ -550,7 +549,8 @@ fun WealthTrackerScreen(
                     includeRetirement = includeRetirementInTotal,
                     holdings = holdings,
                     expectedReturnPercent = calculatorSettings.expectedReturnPercent,
-                    expenseRatioSyncFailed = viewModel.expenseRatioSyncFailed.collectAsState().value
+                    expenseRatioSyncFailed = viewModel.expenseRatioSyncFailed.collectAsState().value,
+                    portfolioXirr = viewModel.portfolioXirr.collectAsState().value
                 )
 
                 WealthTab.MILESTONES -> MilestonesTab(

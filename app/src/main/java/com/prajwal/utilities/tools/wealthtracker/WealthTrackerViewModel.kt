@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -243,6 +244,14 @@ class WealthTrackerViewModel(
 
     val includeRetirementInTotal: StateFlow<Boolean> = prefs.includeRetirementInTotal
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
+    /** Portfolio and per-asset-class XIRR from the ledger and live prices; null until first computed. */
+    val portfolioXirr: StateFlow<com.prajwal.utilities.tools.wealthtracker.data.PortfolioXirr.Result?> =
+        combine(holdings, transactions, includeRetirementInTotal) { h, t, includeRetirement ->
+            com.prajwal.utilities.tools.wealthtracker.data.PortfolioXirr.calculate(h, t, includeRetirement)
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val lastAutoSyncTimestamp: StateFlow<Long> = prefs.lastAutoSyncTimestamp
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)

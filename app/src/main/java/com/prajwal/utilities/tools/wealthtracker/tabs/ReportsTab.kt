@@ -12,8 +12,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.prajwal.utilities.tools.wealthtracker.components.reports.*
 import com.prajwal.utilities.tools.wealthtracker.data.db.AssetSnapshotEntity
+import com.prajwal.utilities.tools.wealthtracker.data.PortfolioXirr
 import com.prajwal.utilities.tools.wealthtracker.data.toAssetClasses
-import kotlin.math.pow
 
 @Composable
 fun ReportsTab(
@@ -24,9 +24,10 @@ fun ReportsTab(
     includeRetirement: Boolean,
     holdings: List<com.prajwal.utilities.tools.wealthtracker.data.db.HoldingEntity>,
     expectedReturnPercent: Double,
-    expenseRatioSyncFailed: Boolean
+    expenseRatioSyncFailed: Boolean,
+    portfolioXirr: PortfolioXirr.Result?
 ) {
-    if (snapshots.isEmpty()) {
+    if (holdings.isEmpty() && snapshots.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(
@@ -37,7 +38,7 @@ fun ReportsTab(
                 )
                 Text("No data yet", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Add your first snapshot in the Portfolio tab to see reports.",
+                    "Add holdings to see reports.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -46,22 +47,13 @@ fun ReportsTab(
         return
     }
 
-    val latest = snapshots.first()
-    val oldest = snapshotsChronological.first()
-    val allAssetClasses = latest.toAssetClasses(includeRetirement)
-
-    val totalInvested = latest.getTotalInvested(includeRetirement)
-    val totalCurrent = latest.getTotalCurrent(includeRetirement)
-
-    // FIX #23: CAGR / annualised return calculation
-    val durationMs = latest.recordedAt - oldest.recordedAt
-    val durationYears = durationMs / (365.25 * 24.0 * 3600.0 * 1000.0)
+    // Overview uses live holdings (ledger cost basis × latest prices), not the latest snapshot.
+    val allAssetClasses = holdings.toAssetClasses(includeRetirement)
+    val totalInvested = allAssetClasses.sumOf { it.invested }
+    val totalCurrent = allAssetClasses.sumOf { it.current }
     val absoluteReturnPct = if (totalInvested > 0)
         ((totalCurrent - totalInvested) / totalInvested) * 100.0
     else 0.0
-    val cagr: Double? = if (durationYears >= 1.0 && totalInvested > 0)
-        ((totalCurrent / totalInvested).pow(1.0 / durationYears) - 1.0) * 100.0
-    else null
 
     // Toggle: show Invested or Current value breakdown in the donut
     var showInvested by remember { mutableStateOf(false) }
@@ -108,7 +100,7 @@ fun ReportsTab(
                 Text("Returns", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             }
             item {
-                ReturnsSection(absoluteReturnPct = absoluteReturnPct, cagr = cagr)
+                ReturnsSection(absoluteReturnPct = absoluteReturnPct, xirr = portfolioXirr)
             }
 
             item {
