@@ -174,6 +174,9 @@ private fun ReadyContent(history: PortfolioHistory.Result, refreshing: Boolean) 
             selected = selected,
             onSelect = { selected = it },
             shortDates = (range.days ?: Int.MAX_VALUE) <= PortfolioHistory.DAILY_WINDOW_DAYS,
+            // Short ranges zoom to their own low/high so small moves are visible. The stacked view keeps ₹0,
+            // since cutting off the bottom band would make it look smaller than it is.
+            zoom = !byClass && (range.days ?: Int.MAX_VALUE) <= GrowthRange.M6.days!!,
             modifier = Modifier.fillMaxWidth().height(240.dp)
         )
 
@@ -217,6 +220,7 @@ private fun GrowthChart(
     selected: Int?,
     onSelect: (Int?) -> Unit,
     shortDates: Boolean,
+    zoom: Boolean,
     modifier: Modifier = Modifier
 ) {
     val textMeasurer = rememberTextMeasurer()
@@ -240,8 +244,13 @@ private fun GrowthChart(
             }
         }
     }
-    val (yMax, ticks) = niceScale(points.maxOf { maxOf(it.value, it.invested) })
-    val yLabels = (0..ticks).map { MilestoneCalculator.formatInr(yMax * it / ticks) }
+    val dataMax = points.maxOf { maxOf(it.value, it.invested) }
+    val axis = if (zoom) niceRange(points.minOf { minOf(it.value, it.invested) }, dataMax)
+    else niceScale(dataMax).let { (top, steps) -> AxisRange(0.0, top, steps) }
+    val yMin = axis.min
+    val yMax = axis.max
+    val ticks = axis.steps
+    val yLabels = (0..ticks).map { MilestoneCalculator.formatInr(yMin + (yMax - yMin) * it / ticks) }
 
     // Pointer → nearest point index
     // [left, width] of the plot area, written while drawing and read by the gesture handlers
@@ -286,7 +295,7 @@ private fun GrowthChart(
         plot[1] = width
 
         fun xOf(t: Long) = left + (t - t0) / span * width
-        fun yOf(v: Double) = top + height - (v / yMax).toFloat().coerceIn(0f, 1f) * height
+        fun yOf(v: Double) = top + height - ((v - yMin) / (yMax - yMin)).toFloat().coerceIn(0f, 1f) * height
 
         // Grid and y labels
         for (i in 0..ticks) {
@@ -372,14 +381,27 @@ private fun GrowthChart(
  * A round axis for values up to [maxValue]: a step of 1, 2 or 5 × a power of ten, with at most 5 steps.
  * Returns the axis top and the number of steps (labels at 0, step, 2·step, …).
  */
-internal fun niceScale(maxValue: Double): Pair<Double, Int> {
-    if (maxValue <= 0 || !maxValue.isFinite()) return 1.0 to 1
-    var magnitude = 10.0.pow(floor(log10(maxValue / 5)))
+internal fun niceScale(maxValue: Double): Pair<Double, Int> =
+    niceRange(0.0, maxValue).let { it.max to it.steps }
+
+internal data class AxisRange(val min: Double, val max: Double, val steps: Int)
+
+/**
+ * A round axis covering [minValue]..[maxValue]: a step of 1, 2 or 5 × a power of ten, at most 5 steps,
+ * with both ends on a multiple of the step. Never goes below 0 when [minValue] isn't negative.
+ */
+internal fun niceRange(minValue: Double, maxValue: Double): AxisRange {
+    if (!minValue.isFinite() || !maxValue.isFinite() || maxValue <= 0) return AxisRange(0.0, 1.0, 1)
+    val lo = minValue.coerceAtLeast(0.0)
+    // A flat line still gets a visible band around it.
+    val spread = (maxValue - lo).takeIf { it > maxValue * 1e-6 } ?: (maxValue * 0.02)
+    var magnitude = 10.0.pow(floor(log10(spread / 5)))
     while (true) {
         for (m in listOf(1.0, 2.0, 5.0)) {
             val step = m * magnitude
-            val steps = ceil(maxValue / step - 1e-9).toInt().coerceAtLeast(1)
-            if (steps <= 5) return step * steps to steps
+            val bottom = floor(lo / step + 1e-9) * step
+            val steps = ceil((maxValue - bottom) / step - 1e-9).toInt().coerceAtLeast(1)
+            if (steps <= 5) return AxisRange(bottom, bottom + steps * step, steps)
         }
         magnitude *= 10
     }
