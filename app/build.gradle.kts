@@ -35,6 +35,9 @@ android {
         buildConfigField("String", "DEFAULT_ROUTER_USERNAME", "\"${localProperties.getProperty("router.default.username", "admin")}\"")
         buildConfigField("String", "DEFAULT_ROUTER_PASSWORD", "\"${localProperties.getProperty("router.default.password", "admin")}\"")
         buildConfigField("String", "RAPIDAPI_KEY", "\"${localProperties.getProperty("rapidapi.key", "")}\"")
+        // Devices tool: optional defaults for the device-bridge; the in-app settings override them.
+        buildConfigField("String", "DEVICE_BRIDGE_URL", "\"${localProperties.getProperty("devicebridge.url", "")}\"")
+        buildConfigField("String", "DEVICE_BRIDGE_TOKEN", "\"${localProperties.getProperty("devicebridge.token", "")}\"")
     }
 
     buildTypes {

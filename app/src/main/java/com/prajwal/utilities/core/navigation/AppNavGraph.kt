@@ -37,6 +37,14 @@ import com.prajwal.utilities.tools.wifiusage.UsageViewModelFactory
 import com.prajwal.utilities.tools.wifiusage.WifiUsageScreen
 import com.prajwal.utilities.tools.wifiusage.data.UsageRepository
 import com.prajwal.utilities.tools.workouttracker.WorkoutTrackerScreen
+import com.prajwal.utilities.tools.devices.DevicesScreen
+import com.prajwal.utilities.tools.devices.DevicesViewModel
+import com.prajwal.utilities.tools.devices.DevicesViewModelFactory
+import com.prajwal.utilities.tools.devices.PlugDetailScreen
+import com.prajwal.utilities.tools.devices.PlugDetailViewModel
+import com.prajwal.utilities.tools.devices.PlugDetailViewModelFactory
+import com.prajwal.utilities.tools.devices.data.DevicesPreferences
+import com.prajwal.utilities.tools.devices.data.DevicesRepository
 
 @Composable
 fun AppNavHost(
@@ -234,6 +242,37 @@ fun AppNavHost(
             )
             com.prajwal.utilities.tools.challantracker.ChallanTrackerScreen(
                 viewModel = viewModel,
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        // ── Devices (device-bridge smart plug) ────────────────────────
+        composable(Screen.Devices.route) {
+            val context = LocalContext.current
+            val prefs = remember { DevicesPreferences(context) }
+            val repository = remember { DevicesRepository(prefs.config) }
+            val viewModel: DevicesViewModel = viewModel(factory = DevicesViewModelFactory(repository, prefs))
+            DevicesScreen(
+                viewModel = viewModel,
+                onOpenPlug = { id -> navController.navigate(Screen.DevicesPlug.createRoute(id)) },
+                onNavigateBack = { navController.popBackStack() }
+            )
+        }
+
+        composable(
+            route = Screen.DevicesPlug.route,
+            arguments = listOf(navArgument("plugId") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val plugId = backStackEntry.arguments?.getString("plugId") ?: return@composable
+            val context = LocalContext.current
+            val prefs = remember { DevicesPreferences(context) }
+            val repository = remember { DevicesRepository(prefs.config) }
+            val viewModel: PlugDetailViewModel = viewModel(factory = PlugDetailViewModelFactory(plugId, repository))
+            // Second, lightweight VM only for the bridge URL/token dialog (opened from 401 states).
+            val bridgeViewModel: DevicesViewModel = viewModel(factory = DevicesViewModelFactory(repository, prefs))
+            PlugDetailScreen(
+                viewModel = viewModel,
+                bridgeViewModel = bridgeViewModel,
                 onNavigateBack = { navController.popBackStack() }
             )
         }

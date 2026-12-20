@@ -43,7 +43,7 @@ Single `:app` module, package `com.prajwal.utilities`. Kotlin, Jetpack Compose (
 - `UsageTrackerApp.kt` — schedules WorkManager jobs (`UsageWorker` every 15 min; `PortfolioSyncWorker` daily at 06:00) and registers `BiometricSessionManager`.
 - `tools/<tool>/` — each tool is self-contained: `XScreen.kt`, `XViewModel.kt`, `XViewModelFactory.kt`, `data/` (repository, preferences, `db/`, `network/`), `components/`, optional `tabs/`, `worker/`.
 
-Tools: `wifiusage` (Airtel router scraping), `crickettoss`, `cricketstats`, `wealthtracker` (by far the largest and most active), `challantracker` (Bangalore traffic fines, RapidAPI + Karnataka One WebView sync), plus placeholder `passwordmanager` and `workouttracker`.
+Tools: `wifiusage` (Airtel router scraping), `crickettoss`, `cricketstats`, `wealthtracker` (by far the largest and most active), `challantracker` (Bangalore traffic fines, RapidAPI + Karnataka One WebView sync), `devices` (aquarium smart plug via the home device-bridge REST API; URL + token in its settings, optional `devicebridge.url` / `devicebridge.token` in `local.properties`), plus placeholder `passwordmanager` and `workouttracker`.
 
 To add a new tool, use the `/add-tool` skill.
 

@@ -4,6 +4,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Fitbit
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Power
 import androidx.compose.material.icons.filled.SportsBaseball
 import androidx.compose.material.icons.filled.SportsScore
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
@@ -68,6 +69,13 @@ object ToolRegistry {
             description = "Track Bangalore traffic police fines & photo evidence",
             icon = Icons.Default.DirectionsCar,
             route = Screen.ChallanTracker.route
+        ),
+        ToolDefinition(
+            id = "devices",
+            name = "Devices",
+            description = "Aquarium light smart plug via the home device-bridge",
+            icon = Icons.Default.Power,
+            route = Screen.Devices.route
         )
     )
 }
