@@ -21,4 +21,8 @@ sealed class Screen(val route: String) {
     object WorkoutTracker : Screen("workout_tracker")
     object WealthTracker : Screen("wealth_tracker")
     object ChallanTracker : Screen("challan_tracker")
+    object Devices : Screen("devices")
+    object DevicesPlug : Screen("devices/plug/{plugId}") {
+        fun createRoute(plugId: String) = "devices/plug/${android.net.Uri.encode(plugId)}"
+    }
 }

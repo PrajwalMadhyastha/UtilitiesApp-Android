@@ -26,6 +26,14 @@ A modern, modular Android toolkit designed to simplify your daily digital life. 
 - **Demo & Live API Modes**: Test realistic Bangalore traffic violations out-of-the-box or plug in your RapidAPI key.
 - **Offline Ledger**: Room-backed persistence keeps previous lookups and violation history accessible offline.
 
+### 4. Devices
+*Controls the aquarium light's smart plug through the home `device-bridge` REST API (replaces the Havells DigiTap app).*
+- **Live control**: Optimistic on/off, watts/volts/amps polled every 5 s while the screen is open, countdown timer, fault and offline banners.
+- **Schedules**: Add, edit, enable/disable and delete on/off/toggle schedules (IST, day shortcuts).
+- **Energy & activity**: 30-day / 12-month kWh bars with cost, 24 h power curve, and a friendly activity log.
+- **Plug settings**: Power-on behaviour, indicator LED and child lock.
+- **Setup**: Devices → gear icon → bridge URL (default `http://192.168.1.15:8086`) and bearer token. Optional defaults: `devicebridge.url` / `devicebridge.token` in `local.properties`. A different plain-HTTP host must be added to `res/xml/network_security_config.xml`.
+
 ### Coming Soon
 - **Cricket Stats**: Track personal batting and bowling performance.
 - **Passwords**: An offline-first, secure personal vault.

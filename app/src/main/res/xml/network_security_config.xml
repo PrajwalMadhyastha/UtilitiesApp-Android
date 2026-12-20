@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Cleartext (plain HTTP) policy. This replaces the old app-wide
+    android:usesCleartextTraffic="true" with the same behaviour for existing tools, plus an
+    explicit entry for the device-bridge.
+
+    base-config: still permits cleartext because the WiFi Usage tool loads the Airtel router's
+    admin page over http:// at a user-configurable IP. Tightening this to "false" needs the
+    router's IP listed below first.
+
+    device-bridge: the Devices tool's home server (plain HTTP on the LAN / Tailscale). If the
+    bridge base URL in Devices settings moves to another http:// host, add that host here.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">192.168.1.15</domain>
+    </domain-config>
+</network-security-config>
