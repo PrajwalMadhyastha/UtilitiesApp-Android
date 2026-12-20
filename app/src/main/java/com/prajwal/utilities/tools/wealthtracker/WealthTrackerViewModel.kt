@@ -253,6 +253,67 @@ class WealthTrackerViewModel(
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
+    // ── Growth history (rebuilt from the ledger and price histories) ──────────
+    private val priceHistoryLoader by lazy {
+        com.prajwal.utilities.tools.wealthtracker.data.history.PriceHistoryLoader(
+            marketDataRepository,
+            com.prajwal.utilities.tools.wealthtracker.data.history.PriceHistoryCache(
+                java.io.File(prefs.context.cacheDir, "price_history")
+            )
+        )
+    }
+    private val _priceHistory =
+        MutableStateFlow<Map<Int, com.prajwal.utilities.tools.wealthtracker.data.history.PriceSeries>?>(null)
+    private val _priceHistoryLoading = MutableStateFlow(false)
+    private var priceHistoryJob: kotlinx.coroutines.Job? = null
+    private var priceHistoryLoadedFor: Set<String> = emptySet()
+
+    /**
+     * Fetches (or reads from cache) price histories for the growth chart. Called when the Growth report opens
+     * and when holdings or their first trade dates change; does nothing if those haven't changed since the last load.
+     */
+    fun loadGrowthHistory() {
+        if (priceHistoryJob?.isActive == true) return
+        priceHistoryJob = viewModelScope.launch(Dispatchers.IO) {
+            val currentHoldings = repository.getAllHoldings().first()
+            val firstTradeAt = repository.getAllTransactions().first()
+                .groupBy { it.holdingId }
+                .mapValues { (_, txs) -> txs.minOf { it.timestamp } }
+            val signature = currentHoldings.map { "${it.id}:${it.identifier}:${firstTradeAt[it.id]}" }.toSet()
+            if (_priceHistory.value != null && signature == priceHistoryLoadedFor) return@launch
+            _priceHistoryLoading.value = true
+            try {
+                // Draw from whatever is cached first; slow or unreachable sources then can't hold the chart up.
+                val cached = priceHistoryLoader.cachedOnly(currentHoldings, firstTradeAt)
+                if (cached.isNotEmpty()) _priceHistory.value = (_priceHistory.value.orEmpty()) + cached
+                _priceHistory.value = priceHistoryLoader.load(currentHoldings, firstTradeAt)
+                priceHistoryLoadedFor = signature
+            } finally {
+                _priceHistoryLoading.value = false
+            }
+        }
+    }
+
+    val growthHistory: StateFlow<com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState> =
+        combine(holdings, transactions, includeRetirementInTotal, snapshotsChronological, _priceHistory) { h, t, includeRetirement, snaps, prices ->
+            if (prices == null) {
+                com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState.Loading
+            } else {
+                com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState.Ready(
+                    com.prajwal.utilities.tools.wealthtracker.data.history.PortfolioHistory.build(h, t, prices, snaps, includeRetirement)
+                )
+            }
+        }
+            .combine(_priceHistoryLoading) { state, loading ->
+                if (state is com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState.Ready) state.copy(refreshing = loading) else state
+            }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.WhileSubscribed(5000),
+                com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState.Loading
+            )
+
     val lastAutoSyncTimestamp: StateFlow<Long> = prefs.lastAutoSyncTimestamp
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0L)
         

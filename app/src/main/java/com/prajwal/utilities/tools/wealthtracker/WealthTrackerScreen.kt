@@ -52,7 +52,6 @@ fun WealthTrackerScreen(
     onNavigateBack: () -> Unit
 ) {
     val snapshots by viewModel.snapshots.collectAsState()
-    val snapshotsChronological by viewModel.snapshotsChronological.collectAsState()
     val transactions by viewModel.transactions.collectAsState()
     val dividendEvents by viewModel.dividendEvents.collectAsState()
     val calculatorSettings by viewModel.calculatorSettings.collectAsState()
@@ -543,14 +542,15 @@ fun WealthTrackerScreen(
 
                 WealthTab.REPORTS -> ReportsTab(
                     snapshots = snapshots,
-                    snapshotsChronological = snapshotsChronological,
                     transactions = transactions,
                     dividendEvents = dividendEvents,
                     includeRetirement = includeRetirementInTotal,
                     holdings = holdings,
                     expectedReturnPercent = calculatorSettings.expectedReturnPercent,
                     expenseRatioSyncFailed = viewModel.expenseRatioSyncFailed.collectAsState().value,
-                    portfolioXirr = viewModel.portfolioXirr.collectAsState().value
+                    portfolioXirr = viewModel.portfolioXirr.collectAsState().value,
+                    growthHistory = viewModel.growthHistory.collectAsState().value,
+                    onLoadGrowthHistory = viewModel::loadGrowthHistory
                 )
 
                 WealthTab.MILESTONES -> MilestonesTab(

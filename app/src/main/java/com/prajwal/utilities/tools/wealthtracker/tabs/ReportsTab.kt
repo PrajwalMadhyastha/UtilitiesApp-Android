@@ -13,19 +13,21 @@ import androidx.compose.ui.unit.dp
 import com.prajwal.utilities.tools.wealthtracker.components.reports.*
 import com.prajwal.utilities.tools.wealthtracker.data.db.AssetSnapshotEntity
 import com.prajwal.utilities.tools.wealthtracker.data.PortfolioXirr
+import com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState
 import com.prajwal.utilities.tools.wealthtracker.data.toAssetClasses
 
 @Composable
 fun ReportsTab(
     snapshots: List<AssetSnapshotEntity>,          // newest-first (for latest diversification)
-    snapshotsChronological: List<AssetSnapshotEntity>,  // oldest-first (for growth chart)
     transactions: List<com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity>,
     dividendEvents: List<com.prajwal.utilities.tools.wealthtracker.data.db.DividendEventEntity>,
     includeRetirement: Boolean,
     holdings: List<com.prajwal.utilities.tools.wealthtracker.data.db.HoldingEntity>,
     expectedReturnPercent: Double,
     expenseRatioSyncFailed: Boolean,
-    portfolioXirr: PortfolioXirr.Result?
+    portfolioXirr: PortfolioXirr.Result?,
+    growthHistory: GrowthHistoryState,
+    onLoadGrowthHistory: () -> Unit
 ) {
     if (holdings.isEmpty() && snapshots.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -121,25 +123,25 @@ fun ReportsTab(
             }
         }
 
-        // ── Section 1: Portfolio Growth Chart ─────────────────────────
+        // ── Section 1: Portfolio Growth (rebuilt from the ledger) ─────────
         if (selectedSection == 1) {
             item {
+                // Load once when opened, and again when holdings or the ledger change
+                // (the ViewModel skips the fetch when nothing relevant changed).
+                LaunchedEffect(holdings.map { it.id }, transactions.size) { onLoadGrowthHistory() }
                 Text(
                     "Portfolio Growth",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Invested (dashed) vs Current Value (solid) — like run-rate vs required rate",
+                    "Value vs invested over time, rebuilt from your transactions. Touch and drag the chart for any date.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             item {
-                GrowthChartSection(
-                    snapshotsChronological = snapshotsChronological,
-                    includeRetirement = includeRetirement
-                )
+                GrowthChartSection(state = growthHistory)
             }
         }
 
