@@ -205,6 +205,13 @@ private fun ReadyContent(history: PortfolioHistory.Result, refreshing: Boolean) 
                     names.take(3).joinToString() + if (names.size > 3) " +${names.size - 3} more" else ""
             )
         }
+        if (history.estimatedFromGold.isNotEmpty()) {
+            val names = history.estimatedFromGold
+            add(
+                "Estimated from the gold price (no SGB price history), ending at today's price: " +
+                    names.take(3).joinToString() + if (names.size > 3) " +${names.size - 3} more" else ""
+            )
+        }
         if (history.retirementFromSnapshots) add("PF/NPS past values come from your saved snapshots.")
         if (history.retirementAtCost) add("PF/NPS shown at cost before today (no snapshots).")
     }

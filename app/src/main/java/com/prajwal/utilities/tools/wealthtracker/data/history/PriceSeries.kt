@@ -23,6 +23,9 @@ class PriceSeries private constructor(val dates: LongArray, val closes: DoubleAr
         return if (found >= 0) closes[found] else null
     }
 
+    /** Every close multiplied by [factor]. */
+    fun scaled(factor: Double): PriceSeries = PriceSeries(dates, DoubleArray(closes.size) { closes[it] * factor })
+
     companion object {
         /** Sorts by date, drops non-positive or non-finite closes and keeps the last close for duplicate dates. */
         fun of(points: List<Pair<Long, Double>>): PriceSeries {

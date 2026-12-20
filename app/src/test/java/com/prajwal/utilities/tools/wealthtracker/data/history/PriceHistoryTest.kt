@@ -1,6 +1,9 @@
 package com.prajwal.utilities.tools.wealthtracker.data.history
 
+import com.prajwal.utilities.tools.wealthtracker.data.network.CaptnemoNavResponse
 import com.prajwal.utilities.tools.wealthtracker.data.network.MfNavData
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import com.prajwal.utilities.tools.wealthtracker.data.network.YahooEvents
 import com.prajwal.utilities.tools.wealthtracker.data.network.YahooIndicators
 import com.prajwal.utilities.tools.wealthtracker.data.network.YahooQuote
@@ -84,5 +87,37 @@ class PriceHistoryTest {
         assertNull(cache.read("mfapi_INF/123", nowMillis = file.lastModified() + 5_000L))
         assertEquals(2, cache.read("mfapi_INF/123", nowMillis = file.lastModified() + 5_000L, allowStale = true)!!.dates.size)
         assertNull(cache.read("missing"))
+    }
+
+    @Test
+    fun parsesCaptnemoResponseThroughMoshi() {
+        val json = """{"ISIN":"INF789F01XA0","name":"UTI Nifty 50","nav":181.24,"date":"2026-12-18",
+            "historical_nav":[["2013-01-02",37.404],["2013-01-03","37.5088"],["bad",1.0],["2013-01-04",null]]}"""
+        val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
+        val response = moshi.adapter(CaptnemoNavResponse::class.java).fromJson(json)!!
+        assertEquals("INF789F01XA0", response.isin)
+        val s = PriceHistoryParsers.fromCaptnemo(response.historicalNav!!)
+        val ist = ZoneId.of("Asia/Kolkata")
+        val jan2 = LocalDate.of(2013, 1, 2).atStartOfDay(ist).toInstant().toEpochMilli()
+        assertArrayEquals(longArrayOf(jan2, jan2 + 86_400_000L), s.dates)
+        assertEquals(37.404, s.closes[0], 1e-9)
+        assertEquals(37.5088, s.closes[1], 1e-9)
+    }
+
+    @Test
+    fun yahooProxyKeepsAdjustedSeries() {
+        val result = YahooResult(
+            timestamp = listOf(100L, 250L),
+            indicators = YahooIndicators(listOf(YahooQuote(listOf(100.0, 105.0)))),
+            events = YahooEvents(splits = mapOf("200" to YahooSplit(date = 200L, numerator = 2.0, denominator = 1.0)))
+        )
+        assertEquals(100.0, PriceHistoryParsers.fromYahoo(result, unadjustSplits = false).closes[0], 1e-9)
+    }
+
+    @Test
+    fun scaledMultipliesEveryClose() {
+        val s = PriceSeries.of(listOf(10L to 2.0, 20L to 4.0)).scaled(1.5)
+        assertArrayEquals(doubleArrayOf(3.0, 6.0), s.closes, 1e-9)
+        assertArrayEquals(longArrayOf(10L, 20L), s.dates)
     }
 }

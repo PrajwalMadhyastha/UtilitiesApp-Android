@@ -45,7 +45,9 @@ object PortfolioHistory {
         val retirementFromSnapshots: Boolean,
         val retirementAtCost: Boolean,
         /** Holdings whose rebuilt past values look wrong; see [HistoryCheck]. */
-        val findings: List<HistoryCheck.Finding> = emptyList()
+        val findings: List<HistoryCheck.Finding> = emptyList(),
+        /** Names of holdings (SGBs) whose past prices are estimated from the gold price. */
+        val estimatedFromGold: List<String> = emptyList()
     ) {
         val isEmpty: Boolean get() = weekly.isEmpty()
     }
@@ -93,7 +95,9 @@ object PortfolioHistory {
         prices: Map<Int, PriceSeries>,
         snapshots: List<AssetSnapshotEntity>,
         includeRetirement: Boolean,
-        nowMillis: Long = System.currentTimeMillis()
+        nowMillis: Long = System.currentTimeMillis(),
+        /** Holdings whose series is an estimate (SGBs from the gold price). */
+        estimated: Set<Int> = emptySet()
     ): Result {
         val included = holdings.filter { includeRetirement || it.assetClass != RETIREMENT }
         val includedIds = included.map { it.id }.toSet()
@@ -133,7 +137,8 @@ object PortfolioHistory {
             missingPriceHistory = missing,
             retirementFromSnapshots = retirementHoldings.isNotEmpty() && retirementSnapshots.isNotEmpty(),
             retirementAtCost = retirementHoldings.isNotEmpty() && retirementSnapshots.isEmpty(),
-            findings = HistoryCheck.run(included, txsByHolding, prices, retirementYesterday, nowMillis)
+            findings = HistoryCheck.run(included, txsByHolding, prices, retirementYesterday, nowMillis),
+            estimatedFromGold = included.filter { it.id in estimated && it.id in prices }.map { it.name }
         )
     }
 

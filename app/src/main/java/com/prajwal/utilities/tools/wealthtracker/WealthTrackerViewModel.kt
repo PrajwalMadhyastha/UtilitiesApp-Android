@@ -263,14 +263,16 @@ class WealthTrackerViewModel(
         )
     }
     private val _priceHistory =
-        MutableStateFlow<Map<Int, com.prajwal.utilities.tools.wealthtracker.data.history.PriceSeries>?>(null)
+        MutableStateFlow<com.prajwal.utilities.tools.wealthtracker.data.history.LoadedPrices?>(null)
     private val _priceHistoryLoading = MutableStateFlow(false)
     private var priceHistoryJob: kotlinx.coroutines.Job? = null
     private var priceHistoryLoadedFor: Set<String> = emptySet()
+    private var priceHistoryLoadedAt = 0L
 
     /**
      * Fetches (or reads from cache) price histories for the growth chart. Called when the Growth report opens
-     * and when holdings or their first trade dates change; does nothing if those haven't changed since the last load.
+     * and when holdings or their first trade dates change. Skips the fetch if those haven't changed since the last
+     * load, unless some holdings failed to load and a few minutes have passed (then it tries those again).
      */
     fun loadGrowthHistory() {
         if (priceHistoryJob?.isActive == true) return
@@ -280,14 +282,18 @@ class WealthTrackerViewModel(
                 .groupBy { it.holdingId }
                 .mapValues { (_, txs) -> txs.minOf { it.timestamp } }
             val signature = currentHoldings.map { "${it.id}:${it.identifier}:${firstTradeAt[it.id]}" }.toSet()
-            if (_priceHistory.value != null && signature == priceHistoryLoadedFor) return@launch
+            val loaded = _priceHistory.value
+            val retryDue = loaded != null && loaded.failed.isNotEmpty() &&
+                System.currentTimeMillis() - priceHistoryLoadedAt > 3 * 60 * 1000L
+            if (loaded != null && signature == priceHistoryLoadedFor && !retryDue) return@launch
             _priceHistoryLoading.value = true
             try {
                 // Draw from whatever is cached first; slow or unreachable sources then can't hold the chart up.
                 val cached = priceHistoryLoader.cachedOnly(currentHoldings, firstTradeAt)
-                if (cached.isNotEmpty()) _priceHistory.value = (_priceHistory.value.orEmpty()) + cached
+                if (cached.series.isNotEmpty() && _priceHistory.value == null) _priceHistory.value = cached
                 _priceHistory.value = priceHistoryLoader.load(currentHoldings, firstTradeAt)
                 priceHistoryLoadedFor = signature
+                priceHistoryLoadedAt = System.currentTimeMillis()
             } finally {
                 _priceHistoryLoading.value = false
             }
@@ -300,7 +306,9 @@ class WealthTrackerViewModel(
                 com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState.Loading
             } else {
                 com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState.Ready(
-                    com.prajwal.utilities.tools.wealthtracker.data.history.PortfolioHistory.build(h, t, prices, snaps, includeRetirement)
+                    com.prajwal.utilities.tools.wealthtracker.data.history.PortfolioHistory.build(
+                        h, t, prices.series, snaps, includeRetirement, estimated = prices.estimated
+                    )
                 )
             }
         }
