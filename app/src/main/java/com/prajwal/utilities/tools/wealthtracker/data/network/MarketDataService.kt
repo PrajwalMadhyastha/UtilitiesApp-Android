@@ -12,6 +12,10 @@ interface MarketDataService {
     @GET
     suspend fun getYahooChart(@Url url: String): YahooFinanceResponse
 
+    /** mf.captnemo.in: full NAV history by ISIN (backup for mfapi.in). */
+    @GET
+    suspend fun getCaptnemoNav(@Url url: String): CaptnemoNavResponse
+
     @GET
     suspend fun searchMfScheme(
         @Url url: String = "https://api.mfapi.in/mf/search",

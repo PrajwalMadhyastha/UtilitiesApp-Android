@@ -13,20 +13,22 @@ object TransactionLedger {
 
     data class Totals(val units: Double, val invested: Double)
 
-    fun recalculate(transactions: List<TransactionEntity>): Totals {
-        var units = 0.0
-        var invested = 0.0
-        for (tx in transactions.sortedBy { it.timestamp }) {
-            if (tx.type == TransactionType.BUY) {
-                units += tx.units
-                invested += tx.units * tx.pricePerUnit
-            } else if (tx.type == TransactionType.SELL) {
-                if (units > 0) {
-                    val avgCostPerUnit = invested / units
-                    val unitsSold = min(tx.units, units)
-                    invested = max(0.0, invested - unitsSold * avgCostPerUnit)
-                    units = max(0.0, units - unitsSold)
-                }
+    fun recalculate(transactions: List<TransactionEntity>): Totals =
+        transactions.sortedBy { it.timestamp }.fold(Totals(0.0, 0.0), ::apply)
+
+    /** Applies one transaction to running totals (average-cost method). */
+    fun apply(totals: Totals, tx: TransactionEntity): Totals {
+        var units = totals.units
+        var invested = totals.invested
+        if (tx.type == TransactionType.BUY) {
+            units += tx.units
+            invested += tx.units * tx.pricePerUnit
+        } else if (tx.type == TransactionType.SELL) {
+            if (units > 0) {
+                val avgCostPerUnit = invested / units
+                val unitsSold = min(tx.units, units)
+                invested = max(0.0, invested - unitsSold * avgCostPerUnit)
+                units = max(0.0, units - unitsSold)
             }
         }
         return Totals(units, invested)

@@ -599,6 +599,82 @@ class MarketDataRepository private constructor() {
         return "$cleanTicker$suffix"
     }
 
+    /** Set when mfapi.in times out or fails, so the next funds go straight to the backup for a while. */
+    @Volatile
+    private var mfapiDownUntil = 0L
+
+    /**
+     * Full daily NAV history for a fund. [identifier] is an AMFI scheme code or an ISIN. Tries mfapi.in (by scheme
+     * code), then mf.captnemo.in (by ISIN); the AMFI master feed maps between the two. Returns null when neither has it.
+     */
+    suspend fun fetchMfNavHistory(identifier: String): com.prajwal.utilities.tools.wealthtracker.data.history.PriceSeries? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val clean = identifier.trim().uppercase()
+            val (byCode, byIsin) = try {
+                getAmfiNavMap()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyMap<String, AmfiSchemeEntry>() to emptyMap()
+            }
+            val code = clean.toIntOrNull()?.toString() ?: byIsin[clean]?.schemeCode
+            val isin = if (clean.startsWith("INF")) clean else code?.let { byCode[it]?.isin }
+            val parsers = com.prajwal.utilities.tools.wealthtracker.data.history.PriceHistoryParsers
+
+            if (code != null && System.currentTimeMillis() >= mfapiDownUntil) {
+                val response = try {
+                    kotlinx.coroutines.withTimeout(8_000) { service.getMfNav("https://api.mfapi.in/mf/$code") }
+                } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                    null
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    null
+                }
+                if (response == null) {
+                    mfapiDownUntil = System.currentTimeMillis() + 30 * 60 * 1000L
+                    com.prajwal.utilities.tools.wealthtracker.data.SyncStatusManager.log(
+                        "W", "History: mfapi.in not responding; using mf.captnemo.in for the next 30 min"
+                    )
+                } else {
+                    parsers.fromMfApi(response.data.orEmpty()).takeUnless { it.isEmpty }?.let { return@withContext it }
+                }
+            }
+            if (isin != null) {
+                val response = service.getCaptnemoNav("https://mf.captnemo.in/nav/$isin")
+                parsers.fromCaptnemo(response.historicalNav.orEmpty()).takeUnless { it.isEmpty }?.let { return@withContext it }
+            }
+            null
+        }
+
+    /**
+     * Daily closes from Yahoo Finance since [fromMillis], un-adjusted for splits/bonuses so they match the units
+     * actually held on each date. [isSgb] uses the NSE SGB symbol the same way the price sync does.
+     */
+    suspend fun fetchYahooHistory(
+        ticker: String,
+        exchange: String?,
+        fromMillis: Long,
+        isSgb: Boolean,
+        unadjustSplits: Boolean = true
+    ): com.prajwal.utilities.tools.wealthtracker.data.history.PriceSeries? =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val symbol = if (isSgb) {
+                ticker.replace("-GB", "").replace(".NS", "").replace(".BO", "").uppercase() + ".NS"
+            } else {
+                resolveYahooSymbol(ticker, exchange)
+            }
+            val encodedSymbol = symbol.replace("^", "%5E")
+            val period1 = maxOf(0L, fromMillis / 1000 - 10 * 24 * 3600)
+            val period2 = System.currentTimeMillis() / 1000
+            val url = "https://query2.finance.yahoo.com/v8/finance/chart/$encodedSymbol" +
+                "?period1=$period1&period2=$period2&interval=1d&events=split"
+            val result = service.getYahooChart(url).chart?.result?.firstOrNull() ?: return@withContext null
+            com.prajwal.utilities.tools.wealthtracker.data.history.PriceHistoryParsers
+                .fromYahoo(result, unadjustSplits)
+                .takeUnless { it.isEmpty }
+        }
+
     suspend fun fetchDividends(ticker: String, exchange: String?): List<com.prajwal.utilities.tools.wealthtracker.data.db.DividendEventEntity> {
         val symbol = resolveYahooSymbol(ticker, exchange)
         val encodedSymbol = symbol.replace("^", "%5E")
