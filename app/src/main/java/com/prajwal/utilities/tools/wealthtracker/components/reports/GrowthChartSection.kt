@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.prajwal.utilities.tools.wealthtracker.data.MilestoneCalculator
 import com.prajwal.utilities.tools.wealthtracker.data.history.GrowthHistoryState
+import com.prajwal.utilities.tools.wealthtracker.data.history.HistoryCheck
 import com.prajwal.utilities.tools.wealthtracker.data.history.PortfolioHistory
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -209,6 +210,47 @@ private fun ReadyContent(history: PortfolioHistory.Result, refreshing: Boolean) 
     }
     notes.forEach {
         Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+
+    if (history.findings.isNotEmpty()) {
+        GrowthCheckCard(history.findings)
+    }
+}
+
+/** Lists holdings whose rebuilt history doesn't line up, so a wrong-looking chart can be traced to its cause. */
+@Composable
+private fun GrowthCheckCard(findings: List<HistoryCheck.Finding>) {
+    val dateFmt = remember { SimpleDateFormat("d MMM yyyy", Locale.getDefault()) }
+    fun price(v: Double) = MilestoneCalculator.formatInrExact(v, showDecimals = true)
+    fun units(v: Double) = "%.3f".format(v).trimEnd('0').trimEnd('.')
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "Growth check: ${findings.size} thing${if (findings.size == 1) "" else "s"} may make past values wrong",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onErrorContainer
+            )
+            findings.forEach { f ->
+                val date = f.dateMillis?.let { dateFmt.format(Date(it)) }
+                val text = when (f.kind) {
+                    HistoryCheck.Kind.UNITS_MISMATCH ->
+                        "${f.holdingName}: its trades add up to ${units(f.before)} units, but the holding shows ${units(f.after)}."
+                    HistoryCheck.Kind.PRICE_JUMP ->
+                        "${f.holdingName}: value jumps ×${"%.2f".format(f.ratio)} on $date (price " +
+                            "${price(f.before)} → ${price(f.after)}) and its trades don't explain it. Usually a bonus or " +
+                            "split is missing from its ledger or dated weeks away: add it as a ₹0 BUY on that date. " +
+                            "If it's already there, the price source's split data is off."
+                    HistoryCheck.Kind.LIVE_GAP ->
+                        "${f.holdingName}: rebuilt value for yesterday is ${MilestoneCalculator.formatInr(f.before)}, " +
+                            "but today's live value is ${MilestoneCalculator.formatInr(f.after)} (×${"%.2f".format(f.ratio)})."
+                }
+                Text("• $text", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onErrorContainer)
+            }
+        }
     }
 }
 

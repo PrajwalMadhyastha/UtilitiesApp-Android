@@ -43,7 +43,9 @@ object PortfolioHistory {
         /** Names of holdings valued at cost because they have no price history. */
         val missingPriceHistory: List<String>,
         val retirementFromSnapshots: Boolean,
-        val retirementAtCost: Boolean
+        val retirementAtCost: Boolean,
+        /** Holdings whose rebuilt past values look wrong; see [HistoryCheck]. */
+        val findings: List<HistoryCheck.Finding> = emptyList()
     ) {
         val isEmpty: Boolean get() = weekly.isEmpty()
     }
@@ -122,12 +124,16 @@ object PortfolioHistory {
         val dailyStart = maxOf(start, nowMillis - DAILY_WINDOW_DAYS * DAY_MS)
         val daily = calc.pointsAt(sampleDates(dailyStart, nowMillis, DAY_MS))
 
+        val retirementYesterday = if (retirementHoldings.isEmpty()) null else
+            calc.pointsAt(listOf(nowMillis - DAY_MS)).firstOrNull()?.byAssetClass?.get(RETIREMENT)?.value
+
         return Result(
             weekly = weekly,
             daily = daily,
             missingPriceHistory = missing,
             retirementFromSnapshots = retirementHoldings.isNotEmpty() && retirementSnapshots.isNotEmpty(),
-            retirementAtCost = retirementHoldings.isNotEmpty() && retirementSnapshots.isEmpty()
+            retirementAtCost = retirementHoldings.isNotEmpty() && retirementSnapshots.isEmpty(),
+            findings = HistoryCheck.run(included, txsByHolding, prices, retirementYesterday, nowMillis)
         )
     }
 
