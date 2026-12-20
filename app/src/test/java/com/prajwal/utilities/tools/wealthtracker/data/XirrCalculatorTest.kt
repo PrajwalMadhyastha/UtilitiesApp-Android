@@ -8,6 +8,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
 import kotlin.math.pow
 
 class XirrCalculatorTest {
@@ -92,5 +93,51 @@ class XirrCalculatorTest {
         assertEquals(0.0, XirrCalculator.calculateXirr(listOf(buy), 0.0, now), 0.0)
         assertEquals(0.0, XirrCalculator.calculateXirr(emptyList(), 1_000.0, now), 0.0)
         assertTrue(XirrCalculator.calculateXirr(listOf(buy), 1_100.0, now) > 0.09)
+    }
+
+    @Test
+    fun exactlyOneDayIsLongEnough() {
+        val day = 86_400_000L
+        val flows = listOf(CashFlow(now - day, -1_000.0), CashFlow(now, 1_001.0))
+        assertNotNull(XirrCalculator.xirr(flows))
+    }
+
+    // Moved from TransactionRecalculationTest
+
+    @Test
+    fun testXirrCalculation() {
+        val now = System.currentTimeMillis()
+        val oneYearAgo = now - (365L * 24 * 60 * 60 * 1000L)
+        // Invested ₹10,000 one year ago, now worth ₹12,000 -> return should be approx 20%
+        val txs = listOf(
+            TransactionEntity(id = 1, holdingId = 1, timestamp = oneYearAgo, units = 100.0, pricePerUnit = 100.0, type = TransactionType.BUY)
+        )
+        val xirr = XirrCalculator.calculateXirr(txs, 12000.0)
+        assertTrue("XIRR should be around 20%", abs(xirr - 0.20) < 0.02)
+    }
+
+    @Test
+    fun testZeroCostBuyDoesNotChangeXirr() {
+        val now = System.currentTimeMillis()
+        val day = 24 * 60 * 60 * 1000L
+        val buy = TransactionEntity(id = 1, holdingId = 1, timestamp = now - 400 * day, units = 100.0, pricePerUnit = 100.0, type = TransactionType.BUY)
+        val bonus = TransactionEntity(id = 2, holdingId = 1, timestamp = now - 100 * day, units = 100.0, pricePerUnit = 0.0, type = TransactionType.BUY)
+        val without = XirrCalculator.calculateXirr(listOf(buy), 13000.0)
+        val with = XirrCalculator.calculateXirr(listOf(buy, bonus), 13000.0)
+        assertEquals(without, with, 1e-9)
+    }
+
+    @Test
+    fun testXirrWithMultipleDatedBuys() {
+        // ₹10,000 two years ago and ₹10,000 one year ago, worth ₹23,100 today:
+        // at r = 10%, 10000·1.1² + 10000·1.1 = 23,100 → XIRR ≈ 10%
+        val now = System.currentTimeMillis()
+        val year = (365.25 * 24 * 60 * 60 * 1000L).toLong()
+        val txs = listOf(
+            TransactionEntity(id = 1, holdingId = 1, timestamp = now - 2 * year, units = 100.0, pricePerUnit = 100.0, type = TransactionType.BUY),
+            TransactionEntity(id = 2, holdingId = 1, timestamp = now - year, units = 100.0, pricePerUnit = 100.0, type = TransactionType.BUY)
+        )
+        val xirr = XirrCalculator.calculateXirr(txs, 23100.0)
+        assertEquals(0.10, xirr, 0.001)
     }
 }

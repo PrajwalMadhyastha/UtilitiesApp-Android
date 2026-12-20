@@ -3,6 +3,7 @@ package com.prajwal.utilities.tools.wealthtracker
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.prajwal.utilities.tools.wealthtracker.data.CalculatorSettings
+import com.prajwal.utilities.tools.wealthtracker.data.PortfolioXirr
 import com.prajwal.utilities.tools.wealthtracker.data.SortOption
 import com.prajwal.utilities.tools.wealthtracker.data.WealthPreferences
 import com.prajwal.utilities.tools.wealthtracker.data.WealthRepository
@@ -246,9 +247,9 @@ class WealthTrackerViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     /** Portfolio and per-asset-class XIRR from the ledger and live prices; null until first computed. */
-    val portfolioXirr: StateFlow<com.prajwal.utilities.tools.wealthtracker.data.PortfolioXirr.Result?> =
+    val portfolioXirr: StateFlow<PortfolioXirr.Result?> =
         combine(holdings, transactions, includeRetirementInTotal) { h, t, includeRetirement ->
-            com.prajwal.utilities.tools.wealthtracker.data.PortfolioXirr.calculate(h, t, includeRetirement)
+            PortfolioXirr.calculate(h, t, includeRetirement)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)

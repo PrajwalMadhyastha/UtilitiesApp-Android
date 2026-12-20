@@ -18,7 +18,7 @@ import com.prajwal.utilities.tools.wealthtracker.data.toAssetClasses
 
 @Composable
 fun ReportsTab(
-    snapshots: List<AssetSnapshotEntity>,          // newest-first (for latest diversification)
+    snapshots: List<AssetSnapshotEntity>,          // only used to tell "no data at all" apart
     transactions: List<com.prajwal.utilities.tools.wealthtracker.data.db.TransactionEntity>,
     dividendEvents: List<com.prajwal.utilities.tools.wealthtracker.data.db.DividendEventEntity>,
     includeRetirement: Boolean,

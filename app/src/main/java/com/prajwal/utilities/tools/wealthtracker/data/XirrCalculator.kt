@@ -61,7 +61,7 @@ object XirrCalculator {
         val t0 = flows.first().dateMillis
         val fractions = flows.map { (it.dateMillis - t0) / MS_PER_YEAR }
         // If the duration is less than 1 day, an annualised rate is meaningless and explodes.
-        if (fractions.last() < 1.0 / 365.0) return null
+        if (fractions.last() < 1.0 / DAYS_IN_YEAR) return null
 
         val amounts = flows.map { it.amount }
         val scale = amounts.sumOf { abs(it) }
@@ -91,7 +91,8 @@ object XirrCalculator {
         var hi = MAX_RATE
         var fLo = xnpv(lo, amounts, fractions)
         val fHi = xnpv(hi, amounts, fractions)
-        if (fLo.isNaN() || fHi.isNaN() || fLo.isInfinite() && fHi.isInfinite()) return null
+        // Opposite-sign infinities still bracket a root; same-sign ends (finite or not) don't.
+        if (fLo.isNaN() || fHi.isNaN()) return null
         if (fLo.sign == fHi.sign) return null
 
         repeat(MAX_BISECTION_ITERATIONS) {

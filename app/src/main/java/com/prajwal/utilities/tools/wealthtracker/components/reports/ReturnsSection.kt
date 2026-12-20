@@ -3,6 +3,7 @@ package com.prajwal.utilities.tools.wealthtracker.components.reports
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -20,6 +21,7 @@ private fun formatPct(pct: Double): String = "${if (pct >= 0) "+" else ""}${"%.2
 
 @Composable
 fun ReturnsSection(absoluteReturnPct: Double, xirr: PortfolioXirr.Result?) {
+    val sinceFormat = remember { SimpleDateFormat("MMM yyyy", Locale.getDefault()) }
     val returnPositive = absoluteReturnPct >= 0
     val returnColor = if (returnPositive) GainColor else MaterialTheme.colorScheme.error
     Card(modifier = Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(2.dp)) {
@@ -67,7 +69,7 @@ fun ReturnsSection(absoluteReturnPct: Double, xirr: PortfolioXirr.Result?) {
                             )
                             xirr.firstFlowAt?.let { since ->
                                 Text(
-                                    "since ${SimpleDateFormat("MMM yyyy", Locale.getDefault()).format(Date(since))}",
+                                    "since ${sinceFormat.format(Date(since))}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
